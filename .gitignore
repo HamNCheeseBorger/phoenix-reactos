@@ -1,0 +1,17 @@
+# Keep upstream checkout, generated artifacts, and machine-specific state local.
+/source/
+/toolchain/
+/build-*/
+/lab/
+/logs/
+*.iso
+*.qcow2
+*.img
+*.vhd
+*.vhdx
+*.deb
+*.exe
+*.dll
+*.sys
+*.log
+.env
