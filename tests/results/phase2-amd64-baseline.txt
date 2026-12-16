@@ -1,0 +1,82 @@
+PHOENIX API PROBE 1
+OS: 5.2.3790 arch=9 processors=1 pointer=64-bit
+
+MODULE kernel32.dll LOADED
+PRESENT     GetTickCount64
+PRESENT     InitializeCriticalSectionEx
+MISSING     GetSystemTimePreciseAsFileTime
+PRESENT     GetQueuedCompletionStatusEx
+MISSING     GetLogicalProcessorInformationEx
+MISSING     GetActiveProcessorCount
+MISSING     GetActiveProcessorGroupCount
+MISSING     GetCurrentProcessorNumberEx
+PRESENT     GetFinalPathNameByHandleW
+PRESENT     GetProductInfo
+PRESENT     GetThreadId
+PRESENT     GetProcessIdOfThread
+PRESENT     SetThreadStackGuarantee
+MISSING     GetOverlappedResultEx
+MISSING     CreateFile2
+MISSING     CopyFile2
+MISSING     WaitOnAddress
+MISSING     WakeByAddressSingle
+MISSING     WakeByAddressAll
+MISSING     SetDefaultDllDirectories
+MISSING     AddDllDirectory
+MISSING     RemoveDllDirectory
+MISSING     GetProcessMitigationPolicy
+MISSING     SetProcessMitigationPolicy
+MISSING     IsWow64Process2
+MISSING     GetThreadDescription
+MISSING     SetThreadDescription
+MISSING     GetSystemCpuSetInformation
+MISSING     GetPackageFamilyName
+MISSING     QueryUnbiasedInterruptTime
+MISSING     GetSystemTimeAdjustmentPrecise
+PRESENT     GetFileInformationByHandleEx
+PRESENT     SetFileInformationByHandle
+PRESENT     InitializeConditionVariable
+PRESENT     SleepConditionVariableCS
+PRESENT     WakeConditionVariable
+PRESENT     GetCurrentProcessorNumber
+
+MODULE ntdll.dll LOADED
+MISSING     RtlWaitOnAddress
+MISSING     RtlWakeAddressSingle
+MISSING     RtlWakeAddressAll
+MISSING     RtlGetCurrentProcessorNumberEx
+PRESENT     RtlGetVersion
+MISSING     RtlQueryPerformanceCounter
+PRESENT     NtQuerySystemTime
+
+MODULE bcrypt.dll LOADED
+PRESENT     BCryptGenRandom
+PRESENT     BCryptOpenAlgorithmProvider
+PRESENT     BCryptCloseAlgorithmProvider
+
+MODULE user32.dll LOADED
+MISSING     GetDpiForWindow
+MISSING     GetDpiForSystem
+PRESENT     SetProcessDPIAware
+MISSING     SetProcessDpiAwarenessContext
+MISSING     GetThreadDpiAwarenessContext
+
+MODULE winhttp.dll LOADED
+PRESENT     WinHttpOpen
+PRESENT     WinHttpWebSocketCompleteUpgrade
+PRESENT     WinHttpWebSocketSend
+
+MODULE pathcch.dll UNAVAILABLE
+UNAVAILABLE PathCchCanonicalize
+UNAVAILABLE PathCchCombine
+
+BEHAVIOR TESTS (basic smoke tests only)
+BEHAVIOR GetTickCount64 monotonic             PASS
+BEHAVIOR InitializeCriticalSectionEx          PASS
+BEHAVIOR Precise clock basic timestamp        SKIP (not exported)
+BEHAVIOR GetActiveProcessorCount all          SKIP (not exported)
+BEHAVIOR GetActiveProcessorGroupCount         SKIP (not exported)
+BEHAVIOR BCryptGenRandom basic                PASS
+
+SUMMARY present=23 missing=32 unavailable=2 behavior_pass=3 behavior_fail=0
+COMPLETE
