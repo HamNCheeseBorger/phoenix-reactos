@@ -1,0 +1,110 @@
+diff --git a/dll/win32/kernel32/client/thread.c b/dll/win32/kernel32/client/thread.c
+index bd56e7e3..af52e7a0 100644
+--- a/dll/win32/kernel32/client/thread.c
++++ b/dll/win32/kernel32/client/thread.c
+@@ -454,6 +454,20 @@ SwitchToThread(VOID)
+ }
+ 
+ 
++/*
++ * Return the system-allocated thread stack boundaries, not just committed pages.
++ * The lower bound comes from the TEB's reserved-stack allocation base.
++ */
++VOID
++WINAPI
++GetCurrentThreadStackLimits(OUT PULONG_PTR LowLimit,
++                            OUT PULONG_PTR HighLimit)
++{
++    PTEB Teb = NtCurrentTeb();
++    *LowLimit = (ULONG_PTR)Teb->DeallocationStack;
++    *HighLimit = (ULONG_PTR)Teb->NtTib.StackBase;
++}
++
+ /*
+  * @implemented
+  */
+@@ -708,7 +722,12 @@ GetThreadGroupAffinity(IN HANDLE hThread,
+     NTSTATUS Status;
+     THREAD_BASIC_INFORMATION ThreadBasic;
+ 
+-    STUB; // FIXME: Real group support
++    /* ReactOS currently has only processor group zero. */
++    if (!GroupAffinity)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
+     Status = NtQueryInformationThread(hThread,
+                                       ThreadBasicInformation,
+                                       &ThreadBasic,
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index 62f923a7..81d430f5 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -634,7 +634,6 @@
+ @ stdcall GetTempPathW(long ptr)
+ @ stdcall GetThreadContext(long ptr)
+ @ stdcall -stub -version=0x600+ GetThreadErrorMode()
+-@ stdcall -version=0x601+ GetThreadGroupAffinity(ptr ptr)
+ @ stdcall GetThreadIOPendingFlag(long ptr)
+ @ stdcall GetThreadId(ptr)
+ @ stdcall GetThreadLocale()
+@@ -800,7 +799,6 @@
+ @ stdcall -version=0x601+ K32EnumDeviceDrivers(ptr long ptr) EnumDeviceDrivers
+ @ stdcall -version=0x601+ K32EnumPageFilesA(ptr ptr) EnumPageFilesA
+ @ stdcall -version=0x601+ K32EnumPageFilesW(ptr ptr) EnumPageFilesW
+-@ stdcall -version=0x601+ K32EnumProcessModules(long ptr long ptr) EnumProcessModules
+ @ stdcall -stub -version=0x601+ K32EnumProcessModulesEx(long ptr long ptr long); EnumProcessModulesEx
+ @ stdcall -version=0x601+ K32EnumProcesses(ptr long ptr) EnumProcesses
+ @ stdcall -version=0x601+ K32GetDeviceDriverBaseNameA(ptr ptr long) GetDeviceDriverBaseNameA
+@@ -808,16 +806,10 @@
+ @ stdcall -version=0x601+ K32GetDeviceDriverFileNameA(ptr ptr long) GetDeviceDriverFileNameA
+ @ stdcall -version=0x601+ K32GetDeviceDriverFileNameW(ptr ptr long) GetDeviceDriverFileNameW
+ @ stdcall -version=0x601+ K32GetMappedFileNameA(long ptr ptr long) GetMappedFileNameA
+-@ stdcall -version=0x601+ K32GetMappedFileNameW(long ptr ptr long) GetMappedFileNameW
+ @ stdcall -version=0x601+ K32GetModuleBaseNameA(long long ptr long) GetModuleBaseNameA
+ @ stdcall -version=0x601+ K32GetModuleBaseNameW(long long ptr long) GetModuleBaseNameW
+-@ stdcall -version=0x601+ K32GetModuleFileNameExA(long long ptr long) GetModuleFileNameExA
+-@ stdcall -version=0x601+ K32GetModuleFileNameExW(long long ptr long) GetModuleFileNameExW
+-@ stdcall -version=0x601+ K32GetModuleInformation(long long ptr long) GetModuleInformation
+-@ stdcall -version=0x601+ K32GetPerformanceInfo(ptr long) GetPerformanceInfo
+ @ stdcall -version=0x601+ K32GetProcessImageFileNameA(long ptr long) GetProcessImageFileNameA
+ @ stdcall -version=0x601+ K32GetProcessImageFileNameW(long ptr long) GetProcessImageFileNameW
+-@ stdcall -version=0x601+ K32GetProcessMemoryInfo(long ptr long) GetProcessMemoryInfo
+ @ stdcall -version=0x601+ K32GetWsChanges(long ptr long) GetWsChanges
+ @ stdcall -stub -version=0x601+ K32GetWsChangesEx(long ptr ptr); GetWsChangesEx
+ @ stdcall -version=0x601+ K32InitializeProcessForWsWatch(long) InitializeProcessForWsWatch
+@@ -1002,7 +994,6 @@
+ @ stdcall RequestWakeupLatency(long)
+ @ stdcall ResetEvent(long)
+ @ stdcall ResetWriteWatch(ptr long)
+-@ stdcall -version=0x601+ ResolveLocaleName(wstr ptr long)
+ @ stdcall RestoreLastError(long) ntdll.RtlRestoreLastWin32Error
+ @ stdcall ResumeThread(long)
+ @ stdcall -arch=x86_64 RtlAddFunctionTable(ptr long long) ntdll.RtlAddFunctionTable
+@@ -1198,7 +1189,6 @@
+ @ stdcall Toolhelp32ReadProcessMemory(long ptr ptr long ptr)
+ @ stdcall TransactNamedPipe(long ptr long ptr long ptr ptr)
+ @ stdcall TransmitCommChar(long long)
+-@ stdcall -version=0x601+ TryAcquireSRWLockExclusive(ptr) ntdll.RtlTryAcquireSRWLockExclusive
+ @ stdcall -version=0x601+ TryAcquireSRWLockShared(ptr) ntdll.RtlTryAcquireSRWLockShared
+ @ stdcall TryEnterCriticalSection(ptr) ntdll.RtlTryEnterCriticalSection
+ @ stdcall -version=0x600+ TrySubmitThreadpoolCallback(ptr ptr ptr)
+@@ -1348,3 +1338,17 @@
+ @ stdcall -version=0x600+ GetThreadDescription(ptr ptr)
+ @ stdcall -version=0x600+ IsWow64Process2(ptr ptr ptr)
+ @ stdcall -version=0x600+ SetThreadDescription(ptr wstr)
++
++; Phoenix: append actual upstream APIs and stack bounds without renumbering the baseline.
++@ stdcall -version=0x600+ K32EnumProcessModules(long ptr long ptr) EnumProcessModules
++@ stdcall -version=0x600+ K32GetMappedFileNameW(long ptr ptr long) GetMappedFileNameW
++@ stdcall -version=0x600+ K32GetModuleFileNameExA(long long ptr long) GetModuleFileNameExA
++@ stdcall -version=0x600+ K32GetModuleFileNameExW(long long ptr long) GetModuleFileNameExW
++@ stdcall -version=0x600+ K32GetModuleInformation(long long ptr long) GetModuleInformation
++@ stdcall -version=0x600+ K32GetPerformanceInfo(ptr long) GetPerformanceInfo
++@ stdcall -version=0x600+ K32GetProcessMemoryInfo(long ptr long) GetProcessMemoryInfo
++@ stdcall -version=0x600+ ResolveLocaleName(wstr ptr long)
++@ stdcall -version=0x600 TryAcquireSRWLockExclusive(ptr) ntdll_vista.RtlTryAcquireSRWLockExclusive
++@ stdcall -version=0x601+ TryAcquireSRWLockExclusive(ptr) ntdll.RtlTryAcquireSRWLockExclusive
++@ stdcall -version=0x600+ GetThreadGroupAffinity(ptr ptr)
++@ stdcall -version=0x600+ GetCurrentThreadStackLimits(ptr ptr)
