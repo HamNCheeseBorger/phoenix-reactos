@@ -1,0 +1,27 @@
+PHOENIX PHASE3A REGRESSION (process 64-bit)
+K32EnumProcessModules includes executable         PASS
+K32EnumProcessModules rejects invalid handle      PASS
+K32GetMappedFileNameW finds executable            PASS
+K32GetMappedFileNameW rejects invalid pointer     PASS
+K32GetModuleFileNameExA matches module name       PASS
+K32GetModuleFileNameExW matches module name       PASS
+K32GetModuleInformation genuine image bounds      PASS
+K32GetModuleInformation small buffer rejected     PASS
+K32GetPerformanceInfo page size and totals        PASS
+K32GetPerformanceInfo small buffer rejected       PASS
+K32GetProcessMemoryInfo working set present       PASS
+K32GetProcessMemoryInfo small buffer rejected     PASS
+ResolveLocaleName en-US round trip                PASS
+ResolveLocaleName handles too-small buffer        PASS
+ResolveLocaleName rejects invalid locale          PASS
+Stack limits contain current stack variable       PASS
+Stack low bound matches reserved allocation       PASS
+Worker thread has independent stack limits        PASS
+SRW try acquires unlocked lock                    PASS
+SRW try fails on lock held by other thread        PASS
+SRW try reacquires released lock                  PASS
+GetThreadGroupAffinity real group-zero mask       PASS
+GetThreadGroupAffinity null output rejected       PASS
+GetThreadGroupAffinity invalid handle fails       PASS
+SUMMARY pass=24 fail=0 skip=0
+COMPLETE
