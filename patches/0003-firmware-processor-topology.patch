@@ -1,0 +1,357 @@
+diff --git a/dll/win32/kernel32/client/proc.c b/dll/win32/kernel32/client/proc.c
+index c6aac7c4..991e75e4 100644
+--- a/dll/win32/kernel32/client/proc.c
++++ b/dll/win32/kernel32/client/proc.c
+@@ -934,8 +934,8 @@ GetProcessorCountInfo(IN WORD GroupNumber, IN BOOL Maximum)
+         return 0;
+     }
+ 
+-    /* Maximum processor capacity remains limited to the existing
+-     * upstream approximation; it is not exposed by the Phoenix patch. */
++    /* The current AMD64 kernel is UP and cannot hot-add processors.
++     * Other builds retain the existing maximum-count approximation. */
+     (void)Maximum;
+     Status = RtlGetNativeSystemInformation(SystemBasicInformation,
+                                            &BasicInfo,
+@@ -960,10 +960,17 @@ DWORD
+ WINAPI
+ GetMaximumProcessorCount(IN WORD GroupNumber)
+ {
+-    STUB; /* True maximum capacity and hot-add are not implemented. */
+     return GetProcessorCountInfo(GroupNumber, TRUE);
+ }
+ 
++WORD
++WINAPI
++GetMaximumProcessorGroupCount(VOID)
++{
++    /* One group is the kernel's representable limit. */
++    return GetActiveProcessorGroupCount();
++}
++
+ /* Under the present single-group kernel, use its existing native
+  * current-processor query rather than fabricating an index. */
+ VOID
+diff --git a/dll/win32/kernel32/client/sysinfo.c b/dll/win32/kernel32/client/sysinfo.c
+index 110a113b..ce4e9331 100644
+--- a/dll/win32/kernel32/client/sysinfo.c
++++ b/dll/win32/kernel32/client/sysinfo.c
+@@ -257,6 +257,169 @@ GetLogicalProcessorInformation(OUT PSYSTEM_LOGICAL_PROCESSOR_INFORMATION Buffer,
+     return TRUE;
+ }
+ 
++/*
++ * Translate the kernel's single-group legacy topology to the variable-size
++ * Win7 records. Do not invent cache layouts or multi-package topology.
++ */
++BOOL
++WINAPI
++GetLogicalProcessorInformationEx(
++    IN LOGICAL_PROCESSOR_RELATIONSHIP Relationship,
++    OUT PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX Buffer,
++    IN OUT PDWORD ReturnLength)
++{
++    SYSTEM_BASIC_INFORMATION Basic;
++    PSYSTEM_LOGICAL_PROCESSOR_INFORMATION Legacy = NULL;
++    DWORD LegacyLength = 0, Required = 0, i, Size, Error = ERROR_SUCCESS;
++    ULONG_PTR Mask;
++    BOOL AddGroup, AddPackage;
++    NTSTATUS Status;
++    PUCHAR Output = (PUCHAR)Buffer;
++    PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX Entry;
++
++    if (!ReturnLength ||
++        (Relationship != RelationAll && Relationship != RelationGroup &&
++         Relationship != RelationProcessorCore && Relationship != RelationNumaNode &&
++         Relationship != RelationProcessorPackage && Relationship != RelationCache))
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++
++    Status = RtlGetNativeSystemInformation(SystemBasicInformation, &Basic, sizeof(Basic), NULL);
++    if (!NT_SUCCESS(Status))
++    {
++        BaseSetLastNTError(Status);
++        return FALSE;
++    }
++    Mask = Basic.ActiveProcessorsAffinityMask;
++    AddGroup = Relationship == RelationGroup || Relationship == RelationAll;
++    /* A single visible logical CPU necessarily belongs to one package. */
++    AddPackage = Basic.NumberOfProcessors == 1 &&
++                 (Relationship == RelationProcessorPackage || Relationship == RelationAll);
++    if (Relationship == RelationCache ||
++        (Relationship == RelationProcessorPackage && !AddPackage))
++    {
++        SetLastError(ERROR_NOT_SUPPORTED);
++        return FALSE;
++    }
++
++    if (Relationship == RelationProcessorCore || Relationship == RelationNumaNode ||
++        Relationship == RelationAll)
++    {
++        if (GetLogicalProcessorInformation(NULL, &LegacyLength) ||
++            GetLastError() != ERROR_INSUFFICIENT_BUFFER ||
++            !LegacyLength || LegacyLength % sizeof(*Legacy))
++        {
++            SetLastError(ERROR_NOT_SUPPORTED);
++            return FALSE;
++        }
++        Legacy = HeapAlloc(GetProcessHeap(), 0, LegacyLength);
++        if (!Legacy)
++        {
++            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
++            return FALSE;
++        }
++        if (!GetLogicalProcessorInformation(Legacy, &LegacyLength))
++        {
++            Error = GetLastError();
++            goto Cleanup;
++        }
++        for (i = 0; i < LegacyLength / sizeof(*Legacy); i++)
++        {
++            if (Relationship != RelationAll && Relationship != Legacy[i].Relationship)
++                continue;
++            if (Legacy[i].Relationship == RelationProcessorCore)
++                Required += FIELD_OFFSET(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Processor) +
++                            sizeof(PROCESSOR_RELATIONSHIP);
++            else if (Legacy[i].Relationship == RelationNumaNode)
++                Required += FIELD_OFFSET(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, NumaNode) +
++                            sizeof(NUMA_NODE_RELATIONSHIP);
++        }
++    }
++    if (AddPackage)
++        Required += FIELD_OFFSET(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Processor) +
++                    sizeof(PROCESSOR_RELATIONSHIP);
++    if (AddGroup)
++        Required += FIELD_OFFSET(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Group) +
++                    sizeof(GROUP_RELATIONSHIP);
++    if (!Required)
++    {
++        Error = ERROR_NOT_SUPPORTED;
++        goto Cleanup;
++    }
++    if (!Buffer || *ReturnLength < Required)
++    {
++        *ReturnLength = Required;
++        Error = ERROR_INSUFFICIENT_BUFFER;
++        goto Cleanup;
++    }
++
++    for (i = 0; i < LegacyLength / sizeof(*Legacy); i++)
++    {
++        if (Relationship != RelationAll && Relationship != Legacy[i].Relationship)
++            continue;
++        Entry = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)Output;
++        if (Legacy[i].Relationship == RelationProcessorCore)
++        {
++            Size = FIELD_OFFSET(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Processor) +
++                   sizeof(PROCESSOR_RELATIONSHIP);
++            ZeroMemory(Entry, Size);
++            Entry->Processor.Flags = Legacy[i].ProcessorCore.Flags;
++            Entry->Processor.GroupCount = 1;
++            Entry->Processor.GroupMask[0].Mask = Legacy[i].ProcessorMask;
++        }
++        else if (Legacy[i].Relationship == RelationNumaNode)
++        {
++            Size = FIELD_OFFSET(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, NumaNode) +
++                   sizeof(NUMA_NODE_RELATIONSHIP);
++            ZeroMemory(Entry, Size);
++            Entry->NumaNode.NodeNumber = Legacy[i].NumaNode.NodeNumber;
++            Entry->NumaNode.GroupMask.Mask = Legacy[i].ProcessorMask;
++        }
++        else continue;
++        Entry->Relationship = Legacy[i].Relationship;
++        Entry->Size = Size;
++        Output += Size;
++    }
++    if (AddPackage)
++    {
++        Size = FIELD_OFFSET(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Processor) +
++               sizeof(PROCESSOR_RELATIONSHIP);
++        Entry = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)Output;
++        ZeroMemory(Entry, Size);
++        Entry->Relationship = RelationProcessorPackage;
++        Entry->Size = Size;
++        Entry->Processor.GroupCount = 1;
++        Entry->Processor.GroupMask[0].Mask = Mask;
++        Output += Size;
++    }
++    if (AddGroup)
++    {
++        Size = FIELD_OFFSET(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Group) +
++               sizeof(GROUP_RELATIONSHIP);
++        Entry = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)Output;
++        ZeroMemory(Entry, Size);
++        Entry->Relationship = RelationGroup;
++        Entry->Size = Size;
++        Entry->Group.MaximumGroupCount = 1;
++        Entry->Group.ActiveGroupCount = 1;
++        Entry->Group.GroupInfo[0].MaximumProcessorCount = (UCHAR)Basic.NumberOfProcessors;
++        Entry->Group.GroupInfo[0].ActiveProcessorCount = (UCHAR)Basic.NumberOfProcessors;
++        Entry->Group.GroupInfo[0].ActiveProcessorMask = Mask;
++    }
++    *ReturnLength = Required;
++
++Cleanup:
++    if (Legacy) HeapFree(GetProcessHeap(), 0, Legacy);
++    if (Error != ERROR_SUCCESS)
++    {
++        SetLastError(Error);
++        return FALSE;
++    }
++    return TRUE;
++}
++
+ /*
+  * @implemented
+  */
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index 81d430f5..271ef60f 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -489,7 +489,6 @@
+ @ stdcall -version=0x602+ GetFirmwareEnvironmentVariableExA(str str ptr long long)
+ @ stdcall -version=0x602+ GetFirmwareEnvironmentVariableExW(wstr wstr ptr long long)
+ @ stdcall GetFirmwareEnvironmentVariableW(wstr wstr ptr long)
+-@ stdcall -version=0x602+ GetFirmwareType(ptr)
+ @ stdcall GetFullPathNameA(str long ptr ptr)
+ @ stub -version=0x600+ GetFullPathNameTransactedA
+ @ stub -version=0x600+ GetFullPathNameTransactedW
+@@ -513,13 +512,11 @@
+ @ stdcall GetLogicalDriveStringsW(long ptr)
+ @ stdcall GetLogicalDrives()
+ @ stdcall GetLogicalProcessorInformation(ptr ptr)
+-@ stdcall -stub -version=0x601+ GetLogicalProcessorInformationEx(long ptr ptr)
+ @ stdcall GetLongPathNameA(str long long)
+ @ stub -version=0x600+ GetLongPathNameTransactedA
+ @ stub -version=0x600+ GetLongPathNameTransactedW
+ @ stdcall GetLongPathNameW(wstr long long)
+ @ stdcall GetMailslotInfo(long ptr ptr ptr ptr)
+-@ stdcall -version=0x601+ GetMaximumProcessorCount(long)
+ @ stdcall GetModuleFileNameA(long ptr long)
+ @ stdcall GetModuleFileNameW(long ptr long)
+ @ stdcall GetModuleHandleA(str)
+@@ -1352,3 +1349,9 @@
+ @ stdcall -version=0x601+ TryAcquireSRWLockExclusive(ptr) ntdll.RtlTryAcquireSRWLockExclusive
+ @ stdcall -version=0x600+ GetThreadGroupAffinity(ptr ptr)
+ @ stdcall -version=0x600+ GetCurrentThreadStackLimits(ptr ptr)
++
++; Phoenix: single-group processor information and real boot firmware.
++@ stdcall -version=0x600+ GetFirmwareType(ptr)
++@ stdcall -version=0x600+ GetMaximumProcessorCount(long)
++@ stdcall -version=0x600+ GetMaximumProcessorGroupCount()
++@ stdcall -version=0x600+ GetLogicalProcessorInformationEx(long ptr ptr)
+diff --git a/dll/win32/kernel32/kernel32_vista/firmware.c b/dll/win32/kernel32/kernel32_vista/firmware.c
+index 81e43899..98a828dc 100644
+--- a/dll/win32/kernel32/kernel32_vista/firmware.c
++++ b/dll/win32/kernel32/kernel32_vista/firmware.c
+@@ -206,7 +206,11 @@ WINAPI
+ GetFirmwareType(_Out_ PFIRMWARE_TYPE FirmwareType)
+ {
+     NTSTATUS Status;
+-    SYSTEM_BOOT_ENVIRONMENT_INFORMATION BootInfo;
++    struct
++    {
++        GUID BootIdentifier;
++        FIRMWARE_TYPE FirmwareType;
++    } BootInfo;
+ 
+     /* Check input parameters */
+     if (FirmwareType == NULL)
+diff --git a/ntoskrnl/ex/init.c b/ntoskrnl/ex/init.c
+index d91ca967..5ada0783 100644
+--- a/ntoskrnl/ex/init.c
++++ b/ntoskrnl/ex/init.c
+@@ -10,6 +10,9 @@
+ /* INCLUDES ******************************************************************/
+ 
+ #include <ntoskrnl.h>
++
++extern GUID ExpBootIdentifier;
++extern ULONG ExpBootFirmwareType;
+ #include <reactos/buildno.h>
+ #include "inbv/logo.h"
+ 
+@@ -995,6 +998,21 @@ ExpInitializeExecutive(IN ULONG Cpu,
+         return;
+     }
+ 
++    /* Record the boot firmware before the loader block is discarded.
++     * Our NT 5.2-layout FreeLoader sets BootViaEFI for an EFI boot. */
++#if NTDDI_VERSION < NTDDI_LONGHORN
++    if (LoaderBlock->Extension->Size >=
++        FIELD_OFFSET(LOADER_PARAMETER_EXTENSION, BootIdentifier) + sizeof(GUID))
++    {
++        ExpBootIdentifier = LoaderBlock->Extension->BootIdentifier;
++        ExpBootFirmwareType = LoaderBlock->Extension->BootViaEFI ? 2 : 1;
++    }
++#else
++    ExpBootFirmwareType =
++        LoaderBlock->FirmwareInformation.FirmwareTypeEfi ? 2 : 1;
++    ExpBootIdentifier = LoaderBlock->Extension->BootIdentifier;
++#endif
++
+     /* Assume no text-mode or remote boot */
+     ExpInTextModeSetup = FALSE;
+     IoRemoteBootClient = FALSE;
+diff --git a/ntoskrnl/ex/sysinfo.c b/ntoskrnl/ex/sysinfo.c
+index 117d2e68..27b5510b 100644
+--- a/ntoskrnl/ex/sysinfo.c
++++ b/ntoskrnl/ex/sysinfo.c
+@@ -27,6 +27,8 @@ extern LIST_ENTRY HandleTableListHead;
+ extern EX_PUSH_LOCK HandleTableListLock;
+ 
+ FAST_MUTEX ExpEnvironmentLock;
++GUID ExpBootIdentifier;
++ULONG ExpBootFirmwareType;
+ ERESOURCE ExpFirmwareTableResource;
+ LIST_ENTRY ExpFirmwareTableProviderListHead;
+ 
+@@ -3001,6 +3003,26 @@ QSI_DEF(SystemProcessorBrandString)
+     return STATUS_SUCCESS;
+ }
+ 
++/* Class 90 - Boot environment, Vista/Windows 7 V1 layout.
++ * Report only bootloader-provided data; no synthetic boot GUID or flags. */
++QSI_DEF(SystemBootEnvironmentInformation)
++{
++    struct
++    {
++        GUID BootIdentifier;
++        ULONG FirmwareType;
++    } BootInfo;
++    *ReqSize = sizeof(BootInfo);
++    if (Size != sizeof(BootInfo))
++        return STATUS_INFO_LENGTH_MISMATCH;
++    if (!ExpBootFirmwareType)
++        return STATUS_NOT_SUPPORTED;
++    BootInfo.BootIdentifier = ExpBootIdentifier;
++    BootInfo.FirmwareType = ExpBootFirmwareType;
++    RtlCopyMemory(Buffer, &BootInfo, sizeof(BootInfo));
++    return STATUS_SUCCESS;
++}
++
+ /* Query/Set Calls Table */
+ typedef
+ struct _QSSI_CALLS
+@@ -3105,6 +3127,7 @@ CallQS[] =
+     SI_QX(SystemModuleInformationEx),
+     SI_QX(SystemProcessorIdleCycleTimeInformation),
+     SI_QX(SystemProcessorBrandString),
++    SI_QX(SystemBootEnvironmentInformation),
+     SI_QS(SystemDynamicTimeZoneInformation),
+ };
+ 
+diff --git a/ntoskrnl/ke/amd64/kiinit.c b/ntoskrnl/ke/amd64/kiinit.c
+index 4d90dec1..81107667 100644
+--- a/ntoskrnl/ke/amd64/kiinit.c
++++ b/ntoskrnl/ke/amd64/kiinit.c
+@@ -140,6 +140,7 @@ KiInitializePcr(
+ 
+     /* Setup the processor set */
+     Pcr->Prcb.MultiThreadProcessorSet = Pcr->Prcb.SetMember;
++    Pcr->Prcb.MultiThreadSetMaster = &Pcr->Prcb;
+ 
+     /* Clear DR6/7 to cleanup bootloader debugging */
+     Pcr->Prcb.ProcessorState.SpecialRegisters.KernelDr6 = 0;
