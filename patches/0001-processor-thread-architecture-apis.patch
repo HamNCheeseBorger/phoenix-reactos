@@ -1,0 +1,201 @@
+diff --git a/dll/win32/kernel32/client/proc.c b/dll/win32/kernel32/client/proc.c
+index fe3ec241..c6aac7c4 100644
+--- a/dll/win32/kernel32/client/proc.c
++++ b/dll/win32/kernel32/client/proc.c
+@@ -911,56 +911,70 @@ SetProcessAffinityMask(IN HANDLE hProcess,
+     return TRUE;
+ }
+ 
+-#define THEONLYGROUP 0 // Fake support for a single group
++/* Phoenix: ReactOS currently represents the supported processors in one
++ * group (0), matching the kernel processor-number implementation. */
++#define THEONLYGROUP 0
+ 
+-/*
+- * @implemented
+- */
+ WORD
+ WINAPI
+ GetActiveProcessorGroupCount(VOID)
+ {
+-    STUB; // FIXME: Real group support
+-    return 1; // TODO: SharedUserData->ActiveGroupCount?
++    return 1;
+ }
+ 
+ static DWORD
+ GetProcessorCountInfo(IN WORD GroupNumber, IN BOOL Maximum)
+ {
+-    SYSTEM_INFO info;
++    SYSTEM_BASIC_INFORMATION BasicInfo;
++    NTSTATUS Status;
+ 
+-    // TODO: SharedUserData->ActiveProcessorCount for ALL_PROCESSOR_GROUPS?
+     if (GroupNumber != ALL_PROCESSOR_GROUPS && GroupNumber != THEONLYGROUP)
+     {
+         SetLastError(ERROR_INVALID_PARAMETER);
+         return 0;
+     }
+-    GetNativeSystemInfo(&info);
+-    return info.dwNumberOfProcessors;
++
++    /* Maximum processor capacity remains limited to the existing
++     * upstream approximation; it is not exposed by the Phoenix patch. */
++    (void)Maximum;
++    Status = RtlGetNativeSystemInformation(SystemBasicInformation,
++                                           &BasicInfo,
++                                           sizeof(BasicInfo),
++                                           NULL);
++    if (!NT_SUCCESS(Status))
++    {
++        BaseSetLastNTError(Status);
++        return 0;
++    }
++    return BasicInfo.NumberOfProcessors;
+ }
+ 
+-/*
+- * @implemented
+- */
+ DWORD
+ WINAPI
+ GetActiveProcessorCount(IN WORD GroupNumber)
+ {
+-    STUB; // FIXME: Real group support
+     return GetProcessorCountInfo(GroupNumber, FALSE);
+ }
+ 
+-/*
+- * @implemented
+- */
+ DWORD
+ WINAPI
+ GetMaximumProcessorCount(IN WORD GroupNumber)
+ {
+-    STUB; // FIXME: Real group support
++    STUB; /* True maximum capacity and hot-add are not implemented. */
+     return GetProcessorCountInfo(GroupNumber, TRUE);
+ }
+ 
++/* Under the present single-group kernel, use its existing native
++ * current-processor query rather than fabricating an index. */
++VOID
++WINAPI
++GetCurrentProcessorNumberEx(OUT PPROCESSOR_NUMBER ProcessorNumber)
++{
++    ProcessorNumber->Group = THEONLYGROUP;
++    ProcessorNumber->Number = (UCHAR)RtlGetCurrentProcessorNumber();
++    ProcessorNumber->Reserved = 0;
++}
++
+ /*
+  * @implemented
+  */
+@@ -1896,6 +1910,66 @@ IsWow64Process(IN HANDLE hProcess,
+     return TRUE;
+ }
+ 
++/*
++ * Phoenix implementation of the architecture query for the x86/AMD64
++ * execution model. Do not pretend to support unimplemented emulation
++ * configurations; query process state and the native processor architecture.
++ */
++BOOL
++WINAPI
++IsWow64Process2(IN HANDLE hProcess,
++                OUT USHORT *ProcessMachine,
++                OUT OPTIONAL USHORT *NativeMachine)
++{
++    BOOL Wow64;
++    SYSTEM_PROCESSOR_INFORMATION ProcessorInfo;
++    USHORT Native;
++    NTSTATUS Status;
++
++    if (!ProcessMachine)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++
++    if (!IsWow64Process(hProcess, &Wow64))
++        return FALSE;
++
++    Status = RtlGetNativeSystemInformation(SystemProcessorInformation,
++                                           &ProcessorInfo,
++                                           sizeof(ProcessorInfo),
++                                           NULL);
++    if (!NT_SUCCESS(Status))
++    {
++        BaseSetLastNTError(Status);
++        return FALSE;
++    }
++
++    switch (ProcessorInfo.ProcessorArchitecture)
++    {
++        case PROCESSOR_ARCHITECTURE_INTEL:
++            Native = IMAGE_FILE_MACHINE_I386;
++            break;
++        case PROCESSOR_ARCHITECTURE_AMD64:
++            Native = IMAGE_FILE_MACHINE_AMD64;
++            break;
++        default:
++            SetLastError(ERROR_NOT_SUPPORTED);
++            return FALSE;
++    }
++
++    if (Wow64 && Native != IMAGE_FILE_MACHINE_AMD64)
++    {
++        SetLastError(ERROR_NOT_SUPPORTED);
++        return FALSE;
++    }
++
++    *ProcessMachine = Wow64 ? IMAGE_FILE_MACHINE_I386 : IMAGE_FILE_MACHINE_UNKNOWN;
++    if (NativeMachine)
++        *NativeMachine = Native;
++    return TRUE;
++}
++
+ /*
+  * @implemented
+  */
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index 5b87f250..62f923a7 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -347,8 +347,6 @@
+ @ stdcall FreeUserPhysicalPages(long long long)
+ @ stdcall GenerateConsoleCtrlEvent(long long)
+ @ stdcall GetACP()
+-@ stdcall -version=0x601+ GetActiveProcessorCount(long)
+-@ stdcall -version=0x601+ GetActiveProcessorGroupCount()
+ @ stdcall -version=0x600+ GetApplicationRecoveryCallback(ptr ptr ptr ptr ptr)
+ @ stub -version=0x600+ GetApplicationRestartSettings
+ @ stdcall GetAtomNameA(long ptr long)
+@@ -439,7 +437,6 @@
+ @ stdcall -norelay GetCurrentProcess()
+ @ stdcall -norelay GetCurrentProcessId()
+ @ stdcall GetCurrentProcessorNumber() ntdll.RtlGetCurrentProcessorNumber
+-@ stdcall -version=0x601+ GetCurrentProcessorNumberEx(ptr) ntdll.RtlGetCurrentProcessorNumberEx
+ @ stdcall -norelay GetCurrentThread()
+ @ stdcall -norelay GetCurrentThreadId()
+ @ stdcall GetDateFormatA(long long ptr str ptr long)
+@@ -1148,7 +1145,6 @@
+ @ stdcall SetTermsrvAppInstallMode(long)
+ @ stdcall SetThreadAffinityMask(long long)
+ @ stdcall SetThreadContext(long ptr)
+-@ stdcall -version=0xA00+ SetThreadDescription(ptr wstr)
+ @ stdcall -stub -version=0x600+ SetThreadErrorMode(long ptr)
+ @ stdcall SetThreadExecutionState(long)
+ @ stdcall -version=0x601+ SetThreadGroupAffinity(ptr ptr ptr)
+@@ -1344,3 +1340,11 @@
+ ;@ stdcall -arch=x86_64 uaw_wcsicmp(wstr wstr)
+ ;@ stdcall -arch=x86_64 uaw_wcslen(wstr)
+ ;@ stdcall -arch=x86_64 uaw_wcsrchr(wstr long)
++
++; Phoenix AMD64 extensions: append to preserve existing 0x600 export ordinals.
++@ stdcall -version=0x600+ GetActiveProcessorCount(long)
++@ stdcall -version=0x600+ GetActiveProcessorGroupCount()
++@ stdcall -version=0x600+ GetCurrentProcessorNumberEx(ptr)
++@ stdcall -version=0x600+ GetThreadDescription(ptr ptr)
++@ stdcall -version=0x600+ IsWow64Process2(ptr ptr ptr)
++@ stdcall -version=0x600+ SetThreadDescription(ptr wstr)
