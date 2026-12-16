@@ -1,0 +1,406 @@
+diff --git a/dll/ntdll/def/ntdll.spec b/dll/ntdll/def/ntdll.spec
+index 2972b414..38539448 100644
+--- a/dll/ntdll/def/ntdll.spec
++++ b/dll/ntdll/def/ntdll.spec
+@@ -1938,3 +1938,7 @@
+ @ stdcall -arch=arm __rt_udiv()
+ @ stdcall -arch=arm __rt_udiv64()
+ @ stdcall -arch=arm __rt_srsh()
++
++; Phoenix: native registry open with options.
++@ stdcall -version=0x600+ NtOpenKeyEx(ptr long ptr long)
++@ stdcall -version=0x600+ ZwOpenKeyEx(ptr long ptr long)
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index 271ef60f..280fa4ba 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -811,7 +811,7 @@
+ @ stdcall -stub -version=0x601+ K32GetWsChangesEx(long ptr ptr); GetWsChangesEx
+ @ stdcall -version=0x601+ K32InitializeProcessForWsWatch(long) InitializeProcessForWsWatch
+ @ stdcall -version=0x601+ K32QueryWorkingSet(long ptr long) QueryWorkingSet
+-@ stdcall -version=0x601+ K32QueryWorkingSetEx(long ptr long) QueryWorkingSetEx
++@ stdcall -arch=!x86_64 -version=0x601+ K32QueryWorkingSetEx(long ptr long) QueryWorkingSetEx
+ @ stdcall -version=0x600+ LCIDToLocaleName(long wstr long long)
+ @ stdcall LCMapStringA(long long str long ptr long)
+ @ stdcall -version=0x600+ LCMapStringEx(long long wstr long ptr long ptr ptr long)
+@@ -1355,3 +1355,6 @@
+ @ stdcall -version=0x600+ GetMaximumProcessorCount(long)
+ @ stdcall -version=0x600+ GetMaximumProcessorGroupCount()
+ @ stdcall -version=0x600+ GetLogicalProcessorInformationEx(long ptr ptr)
++
++; Phoenix native AMD64 extended working-set snapshot.
++@ stdcall -arch=x86_64 -version=0x600+ K32QueryWorkingSetEx(ptr ptr long) QueryWorkingSetEx
+diff --git a/ntoskrnl/config/cmparse.c b/ntoskrnl/config/cmparse.c
+index da11f871..bf5541ed 100644
+--- a/ntoskrnl/config/cmparse.c
++++ b/ntoskrnl/config/cmparse.c
+@@ -1911,7 +1911,10 @@ CmpParseKey(IN PVOID ParseObject,
+     /* Check if this is a create */
+     if (!ParseContext || !ParseContext->CreateOperation)
+     {
+-        /* It isn't, so no context */
++        /* An extended open may request the link object, rather than its
++         * target. Retain normal access checks and never turn this into a create. */
++        if (ParseContext && (ParseContext->CreateOptions & REG_OPTION_OPEN_LINK))
++            Attributes |= OBJ_OPENLINK;
+         ParseContext = NULL;
+     }
+ 
+diff --git a/ntoskrnl/config/ntapi.c b/ntoskrnl/config/ntapi.c
+index a0e2f9b6..bef44a86 100644
+--- a/ntoskrnl/config/ntapi.c
++++ b/ntoskrnl/config/ntapi.c
+@@ -330,19 +330,26 @@ NtCreateKey(OUT PHANDLE KeyHandle,
+     return Status;
+ }
+ 
+-NTSTATUS
+-NTAPI
+-NtOpenKey(OUT PHANDLE KeyHandle,
+-          IN ACCESS_MASK DesiredAccess,
+-          IN POBJECT_ATTRIBUTES ObjectAttributes)
++static NTSTATUS
++CmpOpenKeyInternal(OUT PHANDLE KeyHandle,
++                   IN ACCESS_MASK DesiredAccess,
++                   IN POBJECT_ATTRIBUTES ObjectAttributes,
++                   IN ULONG OpenOptions)
+ {
+     CM_PARSE_CONTEXT ParseContext = {0};
+-    HANDLE Handle;
++    HANDLE Handle = NULL;
+     NTSTATUS Status;
+     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+     PAGED_CODE();
+-    DPRINT("NtOpenKey(Path: %wZ, Root %x, Access: %x)\n",
+-            ObjectAttributes->ObjectName, ObjectAttributes->RootDirectory, DesiredAccess);
++    /* Do not dereference caller pointers until after probing. */
++    if (OpenOptions & ~(REG_OPTION_OPEN_LINK | REG_OPTION_BACKUP_RESTORE))
++        return STATUS_INVALID_PARAMETER_4;
++
++    /* Privileged backup/restore open semantics are not implemented. */
++    if (OpenOptions & REG_OPTION_BACKUP_RESTORE)
++        return STATUS_NOT_SUPPORTED;
++
++    ParseContext.CreateOptions = OpenOptions;
+ 
+     /* Ignore the WOW64 flag, it's not valid in the kernel */
+     DesiredAccess &= ~KEY_WOW64_RES;
+@@ -389,7 +396,8 @@ NtOpenKey(OUT PHANDLE KeyHandle,
+         }
+         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+         {
+-            /* Get the status */
++            /* The handle was created but could not be returned to the caller. */
++            ObCloseHandle(Handle, PreviousMode);
+             Status = _SEH2_GetExceptionCode();
+         }
+         _SEH2_END;
+@@ -402,6 +410,26 @@ NtOpenKey(OUT PHANDLE KeyHandle,
+ }
+ 
+ 
++NTSTATUS
++NTAPI
++NtOpenKey(OUT PHANDLE KeyHandle,
++          IN ACCESS_MASK DesiredAccess,
++          IN POBJECT_ATTRIBUTES ObjectAttributes)
++{
++    return CmpOpenKeyInternal(KeyHandle, DesiredAccess, ObjectAttributes, 0);
++}
++
++NTSTATUS
++NTAPI
++NtOpenKeyEx(OUT PHANDLE KeyHandle,
++            IN ACCESS_MASK DesiredAccess,
++            IN POBJECT_ATTRIBUTES ObjectAttributes,
++            IN ULONG OpenOptions)
++{
++    return CmpOpenKeyInternal(KeyHandle, DesiredAccess, ObjectAttributes, OpenOptions);
++}
++
++
+ NTSTATUS
+ NTAPI
+ NtDeleteKey(IN HANDLE KeyHandle)
+diff --git a/ntoskrnl/include/internal/napi.h b/ntoskrnl/include/internal/napi.h
+index 62205945..3c4e1b00 100644
+--- a/ntoskrnl/include/internal/napi.h
++++ b/ntoskrnl/include/internal/napi.h
+@@ -5,6 +5,10 @@
+  * PROGRAMMER:      Timo Kreuzer
+  */
+ 
++/* Phoenix: native extended key open, appended to NT6 syscall table. */
++NTSTATUS NTAPI NtOpenKeyEx(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess,
++                           POBJECT_ATTRIBUTES ObjectAttributes, ULONG OpenOptions);
++
+ #define SVC_(name, argcount) (ULONG_PTR)Nt##name,
+ ULONG_PTR MainSSDT[] = {
+ #include "sysfuncs.h"
+diff --git a/ntoskrnl/include/sysfuncs.h b/ntoskrnl/include/sysfuncs.h
+index 0203afad..d8aa77fa 100644
+--- a/ntoskrnl/include/sysfuncs.h
++++ b/ntoskrnl/include/sysfuncs.h
+@@ -303,4 +303,5 @@
+     SVC_(GetNextThread, 6)
+     SVC_(InitializeNlsFiles, 4)
+     SVC_(GetNlsSectionPtr, 5)
++    SVC_(OpenKeyEx, 4)
+ #endif
+diff --git a/ntoskrnl/mm/ARM3/virtual.c b/ntoskrnl/mm/ARM3/virtual.c
+index 8e8640d2..a24c7496 100644
+--- a/ntoskrnl/mm/ARM3/virtual.c
++++ b/ntoskrnl/mm/ARM3/virtual.c
+@@ -4369,6 +4369,231 @@ NtResetWriteWatch(IN HANDLE ProcessHandle,
+     return STATUS_SUCCESS;
+ }
+ 
++#ifdef _M_AMD64
++/* Native MemoryWorkingSetExList uses an array of virtual address / flags
++ * pairs. Keep the NT 5.2 kernel's internal types independent of PSAPI. */
++typedef struct _PHX_WS_EX_ENTRY
++{
++    PVOID VirtualAddress;
++    ULONG_PTR Flags;
++} PHX_WS_EX_ENTRY, *PPHX_WS_EX_ENTRY;
++
++/* A bounded snapshot, not a page-in request. Caller holds AddressCreationLock. */
++static ULONG_PTR
++MiQueryWorkingSetExPage(PEPROCESS Process, PVOID Address)
++{
++    PMMVAD Vad;
++    PMMPTE Pte;
++    MMPTE Contents;
++    PMMPFN Pfn;
++    PMM_RMAP_ENTRY Rmap;
++    PEPROCESS Seen[7];
++    ULONG Protect = 0, Shares = 0, i;
++    ULONG_PTR Flags = 0;
++    BOOLEAN Shared = FALSE, Locked = FALSE;
++    KIRQL Irql;
++    MEMORY_BASIC_INFORMATION Info;
++    SIZE_T ResultLength;
++
++    /* Never inspect kernel or non-canonical addresses. */
++    if (Address > MM_HIGHEST_USER_ADDRESS)
++        return 0;
++
++    Address = PAGE_ALIGN(Address);
++    Vad = MiLocateAddress(Address);
++    if (Address == (PVOID)MM_SHARED_USER_DATA_VA)
++    {
++        Protect = PAGE_READONLY;
++        Shared = TRUE;
++    }
++    else if (Vad)
++    {
++        Protect = MmProtectToValue[Vad->u.VadFlags.Protection];
++        if (MI_IS_ROSMM_VAD(Vad) &&
++            NT_SUCCESS(MmQuerySectionView((PMEMORY_AREA)Vad, Address, &Info, &ResultLength)))
++        {
++            Protect = Info.Protect;
++        }
++    }
++    else
++    {
++        /* An address without a user allocation isn't in the user working set. */
++        return 0;
++    }
++
++    MiLockProcessWorkingSetShared(Process, PsGetCurrentThread());
++
++    /* Do not fault in missing paging structures or touch the actual page. */
++    if (!MiAddressToPxe(Address)->u.Hard.Valid)
++        goto Done;
++    if (!MiAddressToPpe(Address)->u.Hard.Valid)
++        goto Done;
++    if (MiAddressToPpe(Address)->u.Hard.LargePage)
++    {
++        Flags = 1 | ((ULONG_PTR)1 << 23);
++        goto SetProtection;
++    }
++    if (!MiAddressToPde(Address)->u.Hard.Valid)
++        goto Done;
++    if (MiAddressToPde(Address)->u.Hard.LargePage)
++    {
++        Flags = 1 | ((ULONG_PTR)1 << 23);
++        goto SetProtection;
++    }
++
++    Pte = MiAddressToPte(Address);
++    Contents = *Pte;
++    if (!Contents.u.Hard.Valid || !Contents.u.Hard.Owner)
++        goto Done;
++
++    Flags = 1;
++    Irql = MiAcquirePfnLock();
++    Pfn = MiGetPfnEntry(Contents.u.Hard.PageFrameNumber);
++    if (Pfn && MiIsPfnInUse(Pfn))
++    {
++        if (MI_IS_ROS_PFN(Pfn))
++        {
++            /* The legacy section manager tracks sharing with reverse maps.
++             * Count distinct mapped processes, saturating at the field width. */
++            for (Rmap = MmGetRmapListHeadPage(Contents.u.Hard.PageFrameNumber);
++                 Rmap && Shares < RTL_NUMBER_OF(Seen); Rmap = Rmap->Next)
++            {
++                if (RMAP_IS_SEGMENT(Rmap->Address))
++                {
++                    Shared = TRUE;
++                    continue;
++                }
++                if (!Rmap->Process)
++                    continue;
++                for (i = 0; i < Shares; i++)
++                    if (Seen[i] == Rmap->Process) break;
++                if (i == Shares)
++                    Seen[Shares++] = Rmap->Process;
++            }
++            if (Shares > 1)
++                Shared = TRUE;
++        }
++        else
++        {
++            Shares = (ULONG)min(Pfn->u2.ShareCount, (ULONG_PTR)7);
++            Shared = Shared || Pfn->u3.e1.PrototypePte || Shares > 1;
++            if (!Pfn->u3.e1.PrototypePte && Vad && Vad->u.VadFlags.PrivateMemory)
++                Protect = MmProtectToValue[Pfn->OriginalPte.u.Soft.Protection];
++            if (Pfn->Wsle.u1.e1.Valid &&
++                Pfn->Wsle.u1.e1.VirtualPageNumber == ((ULONG_PTR)Address >> PAGE_SHIFT))
++                Locked = Pfn->Wsle.u1.e1.LockedInWs || Pfn->Wsle.u1.e1.LockedInMemory;
++        }
++    }
++    MiReleasePfnLock(Irql);
++
++SetProtection:
++    Flags |= ((ULONG_PTR)(Shares & 7) << 1);
++    Flags |= ((ULONG_PTR)(Protect & 0x7ff) << 4);
++    if (Shared) Flags |= (ULONG_PTR)1 << 15;
++    if (Locked) Flags |= (ULONG_PTR)1 << 22;
++    /* ReactOS currently uses NUMA node zero for this AMD64 kernel. */
++Done:
++    MiUnlockProcessWorkingSetShared(Process, PsGetCurrentThread());
++    return Flags;
++}
++
++static NTSTATUS
++MiQueryWorkingSetExInformation(HANDLE ProcessHandle,
++                               PVOID MemoryInformation,
++                               SIZE_T Length,
++                               PSIZE_T ReturnLength,
++                               KPROCESSOR_MODE PreviousMode)
++{
++    PEPROCESS Target;
++    PPHX_WS_EX_ENTRY Entries;
++    SIZE_T i, Count;
++    NTSTATUS Status = STATUS_SUCCESS;
++    KAPC_STATE ApcState;
++    BOOLEAN Referenced = FALSE, Attached = FALSE;
++
++    if (!Length || Length % sizeof(*Entries))
++        return STATUS_INFO_LENGTH_MISMATCH;
++    /* Limit a caller's nonpaged snapshot allocation. Callers can batch. */
++    if (Length > 1024 * 1024)
++        return STATUS_INSUFFICIENT_RESOURCES;
++
++    if (ProcessHandle == NtCurrentProcess())
++        Target = PsGetCurrentProcess();
++    else
++    {
++        Status = ObReferenceObjectByHandle(ProcessHandle, PROCESS_QUERY_INFORMATION,
++                                            PsProcessType, PreviousMode,
++                                            (PVOID*)&Target, NULL);
++        if (!NT_SUCCESS(Status))
++            return Status;
++        Referenced = TRUE;
++    }
++
++    Entries = ExAllocatePoolWithTag(NonPagedPool, Length, 'xWhP');
++    if (!Entries)
++    {
++        Status = STATUS_INSUFFICIENT_RESOURCES;
++        goto Cleanup;
++    }
++
++    /* Read only from the original process, before attaching to a target. */
++    _SEH2_TRY
++    {
++        if (PreviousMode != KernelMode)
++            ProbeForRead(MemoryInformation, Length, sizeof(ULONG_PTR));
++        RtlCopyMemory(Entries, MemoryInformation, Length);
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        Status = _SEH2_GetExceptionCode();
++    }
++    _SEH2_END;
++    if (!NT_SUCCESS(Status))
++        goto FreeEntries;
++
++    if (Target != PsGetCurrentProcess())
++    {
++        KeStackAttachProcess(&Target->Pcb, &ApcState);
++        Attached = TRUE;
++    }
++
++    MmLockAddressSpace(&Target->Vm);
++    if (Target->VmDeleted)
++        Status = STATUS_PROCESS_IS_TERMINATING;
++    else
++    {
++        Count = Length / sizeof(*Entries);
++        for (i = 0; i < Count; i++)
++            Entries[i].Flags = MiQueryWorkingSetExPage(Target, Entries[i].VirtualAddress);
++    }
++    MmUnlockAddressSpace(&Target->Vm);
++    if (Attached)
++        KeUnstackDetachProcess(&ApcState);
++
++    /* Write back only after detaching and releasing kernel locks. */
++    if (NT_SUCCESS(Status))
++    {
++        _SEH2_TRY
++        {
++            RtlCopyMemory(MemoryInformation, Entries, Length);
++            if (ReturnLength) *ReturnLength = Length;
++        }
++        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++        {
++            Status = _SEH2_GetExceptionCode();
++        }
++        _SEH2_END;
++    }
++
++FreeEntries:
++    ExFreePoolWithTag(Entries, 'xWhP');
++Cleanup:
++    if (Referenced)
++        ObDereferenceObject(Target);
++    return Status;
++}
++#endif /* _M_AMD64 */
++
+ NTSTATUS
+ NTAPI
+ NtQueryVirtualMemory(IN HANDLE ProcessHandle,
+@@ -4439,10 +4664,20 @@ NtQueryVirtualMemory(IN HANDLE ProcessHandle,
+                                               MemoryInformationLength,
+                                               ReturnLength);
+             break;
++#ifdef _M_AMD64
++        case MemoryWorkingSetExList:
++            Status = MiQueryWorkingSetExInformation(ProcessHandle,
++                                                     MemoryInformation,
++                                                     MemoryInformationLength,
++                                                     ReturnLength,
++                                                     PreviousMode);
++            break;
++#endif
+         case MemoryWorkingSetList:
+         case MemoryBasicVlmInformation:
+         default:
+             DPRINT1("Unhandled memory information class %d\n", MemoryInformationClass);
++            Status = STATUS_INVALID_INFO_CLASS;
+             break;
+     }
+ 
