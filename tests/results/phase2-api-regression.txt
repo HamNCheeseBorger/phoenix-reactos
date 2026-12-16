@@ -1,0 +1,18 @@
+PHOENIX REGRESSION 1 (native process 64-bit, CPUs 1)
+CPU group 0 matches system info                   PASS
+CPU count all matches group 0                     PASS
+CPU invalid group fails with INVALID_PARAMETER    PASS
+Active group count is one                         PASS
+Current processor structure valid (100 samples)   PASS
+Baseline IsWow64Process native                    PASS
+Architecture query reports native AMD64           PASS
+Optional native-machine output may be NULL        PASS
+Invalid process handle fails without outputs      PASS
+Required process-machine pointer rejected         PASS
+SetThreadDescription succeeds                     PASS
+GetThreadDescription Unicode round trip           PASS
+Clear thread description                          PASS
+Cleared description is an empty string            PASS
+Invalid thread handle fails                       PASS
+SUMMARY pass=15 fail=0 skip=0
+COMPLETE
