@@ -1,0 +1,35 @@
+PHOENIX PHASE3B (process 64-bit)
+Guest CPUs=1 active mask=0x1
+GetFirmwareType reports BIOS test boot              PASS
+GetFirmwareType rejects null output                 PASS
+Native class 90 BIOS and V1 size                    PASS
+Native class 90 reports required size               PASS
+Maximum count matches UP supported CPU limit        PASS
+Maximum all groups equals group zero                PASS
+Maximum invalid group rejected                      PASS
+Maximum group count reflects kernel model           PASS
+Group size negotiation                              PASS
+Group tiny buffer unchanged                         PASS
+  Group bytes=80 cores=0 groups=1 packages=0 numa=0
+Group records match system mask                     PASS
+Core size negotiation                               PASS
+Core tiny buffer unchanged                          PASS
+  Core bytes=48 cores=1 groups=0 packages=0 numa=0
+Core records match system mask                      PASS
+NUMA size negotiation                               PASS
+NUMA tiny buffer unchanged                          PASS
+  NUMA bytes=48 cores=0 groups=0 packages=0 numa=1
+NUMA records match system mask                      PASS
+Package size negotiation                            PASS
+Package tiny buffer unchanged                       PASS
+  Package bytes=48 cores=0 groups=0 packages=1 numa=0
+Package records match system mask                   PASS
+All supported size negotiation                      PASS
+All supported tiny buffer unchanged                 PASS
+  All supported bytes=224 cores=1 groups=1 packages=1 numa=1
+All supported records match system mask             PASS
+Null length rejected                                PASS
+Unknown relationship rejected                       PASS
+Unimplemented cache info honestly rejected          PASS
+SUMMARY pass=26 fail=0 skip=0
+COMPLETE
