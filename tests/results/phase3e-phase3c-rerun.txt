@@ -1,0 +1,44 @@
+PHOENIX PHASE 3C (process 64-bit)
+Create disposable registry test root                  PASS
+Create target and write test value                    PASS
+NtOpenKeyEx options zero opens existing key           PASS
+Opened key returns genuine stored value               PASS
+Query-only handle cannot write                        PASS
+ZwOpenKeyEx native alias works                        PASS
+Invalid registry open options rejected                PASS
+Unimplemented privileged backup open rejected         PASS
+Missing key is not created by open                    PASS
+Query absolute target registry path                   PASS
+Create disposable registry symbolic link              PASS
+Set symbolic link to real target path                 PASS
+Normal extended open follows symbolic link            PASS
+Followed link reaches correct target value            PASS
+OPEN_LINK opens the link object itself                PASS
+Link object returns original REG_LINK data            PASS
+Reserve three pages                                   PASS
+Commit two pages                                      PASS
+  First flags=43 second=0 reserved=0 invalid=0
+Multi-page query succeeds and preserves addresses     PASS
+Touched private page valid with actual RW protection  PASS
+Untouched committed page not resident                 PASS
+Reserved page invalid, no bogus attributes            PASS
+Out-of-user-range address invalid                     PASS
+Touching second page changes its residency            PASS
+Read-only protection reflected after protect          PASS
+Native class 4 fills result and returns length        PASS
+Unsupported class no longer pretends success          PASS
+Malformed array size rejected                         PASS
+Invalid process handle rejected                       PASS
+Obtain process handle without query permission        PASS
+Working-set query enforces access rights              PASS
+Create and map a shared page                          PASS
+  Mapped flags=8043
+Touched mapped page reports valid and RW protection   PASS
+Decommitted page no longer valid                      PASS
+Released private allocation no longer valid           PASS
+Create disposable suspended child process             PASS
+Touch remote process private allocation               PASS
+  Remote flags=43
+Remote process residency and protection returned      PASS
+SUMMARY pass=38 fail=0 skip=0
+COMPLETE
