@@ -1,0 +1,848 @@
+diff --git a/dll/ntdll/CMakeLists.txt b/dll/ntdll/CMakeLists.txt
+index cfdf32c3..a44773b5 100644
+--- a/dll/ntdll/CMakeLists.txt
++++ b/dll/ntdll/CMakeLists.txt
+@@ -32,6 +32,7 @@ add_dependencies(etwtrace psdk)
+ list(APPEND SOURCE
+     dbg/dbgui.c
+     ldr/ldrapi.c
++    ldr/ldrpolicy.c
+     ldr/ldrinit.c
+     ldr/ldrpe.c
+     ldr/ldrutils.c
+diff --git a/dll/ntdll/def/ntdll.spec b/dll/ntdll/def/ntdll.spec
+index 6c543912..5d074955 100644
+--- a/dll/ntdll/def/ntdll.spec
++++ b/dll/ntdll/def/ntdll.spec
+@@ -1950,3 +1950,11 @@
+ ; Phoenix private native memory discard.
+ @ stdcall -arch=x86_64 -version=0x600+ NtDiscardVirtualMemory(ptr ptr)
+ @ stdcall -arch=x86_64 -version=0x600+ ZwDiscardVirtualMemory(ptr ptr)
++
++; Phoenix AMD64 restricted loader policy helper exports.
++@ stdcall -arch=x86_64 -version=0x600+ LdrPhoenixSetDefaultDllDirectories(long)
++@ stdcall -arch=x86_64 -version=0x600+ LdrPhoenixSetDllDirectory(wstr)
++@ stdcall -arch=x86_64 -version=0x600+ LdrPhoenixAddDllDirectory(wstr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ LdrPhoenixRemoveDllDirectory(ptr)
++@ stdcall -arch=x86_64 -version=0x600+ LdrPhoenixGetDllPath(wstr long ptr)
++@ stdcall -arch=x86_64 -version=0x600+ LdrPhoenixLoadDll(wstr ptr ptr ptr)
+diff --git a/dll/ntdll/include/ntdllp.h b/dll/ntdll/include/ntdllp.h
+index bbef5444..9809a521 100644
+--- a/dll/ntdll/include/ntdllp.h
++++ b/dll/ntdll/include/ntdllp.h
+@@ -46,6 +46,10 @@ extern PVOID LdrpHeap;
+ extern LIST_ENTRY LdrpHashTable[LDR_HASH_TABLE_ENTRIES];
+ extern BOOLEAN ShowSnaps;
+ extern UNICODE_STRING LdrpDefaultPath;
++#ifdef _M_AMD64
++extern PWSTR LdrpPhoenixActivePath;
++BOOLEAN LdrpPhoenixValidName(PCWSTR Name);
++#endif
+ extern HANDLE LdrpKnownDllObjectDirectory;
+ extern ULONG LdrpNumberOfProcessors;
+ extern ULONG LdrpFatalHardErrorCount;
+diff --git a/dll/ntdll/ldr/ldrpolicy.c b/dll/ntdll/ldr/ldrpolicy.c
+new file mode 100644
+index 00000000..19b427df
+--- /dev/null
++++ b/dll/ntdll/ldr/ldrpolicy.c
+@@ -0,0 +1,351 @@
++/*
++ * PROJECT: ReactOS NT user mode library / Phoenix experimental AMD64 fork
++ * LICENSE: GPL-2.0-or-later
++ * PURPOSE: Process DLL directory policy and immutable restricted path snapshots.
++ *
++ * These Phoenix-private loader entry points share process-level state under
++ * the existing recursive loader lock. No PATH/current directory fallback is
++ * permitted for restricted relative loads.
++ */
++#include <ntdll.h>
++
++#ifdef _M_AMD64
++
++#define PHX_SEARCH_MASK (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_APPLICATION_DIR | \
++                         LOAD_LIBRARY_SEARCH_USER_DIRS | LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
++#define PHX_DEFAULT_MASK (PHX_SEARCH_MASK & ~LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR)
++#define PHX_DEFAULT_EXPANSION (LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_USER_DIRS | LOAD_LIBRARY_SEARCH_SYSTEM32)
++
++typedef struct _PHX_DLL_DIR
++{
++    struct _PHX_DLL_DIR *Next;
++    ULONG_PTR Cookie;
++    PWSTR Path;
++} PHX_DLL_DIR, *PPHX_DLL_DIR;
++
++static ULONG LdrpPhoenixDefaultFlags;
++static PWSTR LdrpPhoenixUserDir;
++static PPHX_DLL_DIR LdrpPhoenixDirs;
++static ULONG_PTR LdrpPhoenixNextCookie;
++PWSTR LdrpPhoenixActivePath;
++
++static BOOLEAN
++LdrpPhoenixAbsolute(PCWSTR Path)
++{
++    RTL_PATH_TYPE Type = RtlDetermineDosPathNameType_U(Path);
++    return Type == RtlPathTypeDriveAbsolute ||
++           Type == RtlPathTypeUncAbsolute ||
++           Type == RtlPathTypeLocalDevice;
++}
++
++/* Absolute names are explicit caller choices. For restricted relative names,
++ * support bare DLL names only, not drive-relative, rooted, traversal or
++ * subdirectory syntax, which could escape the chosen directory tokens. */
++BOOLEAN
++LdrpPhoenixValidName(PCWSTR Name)
++{
++    if (!Name || !*Name) return FALSE;
++    if (LdrpPhoenixAbsolute(Name)) return TRUE;
++    if (RtlDetermineDosPathNameType_U(Name) != RtlPathTypeRelative)
++        return FALSE;
++    return !wcschr(Name, L'\\') && !wcschr(Name, L'/') &&
++           !wcschr(Name, L':') && !wcschr(Name, L';') &&
++           wcscmp(Name, L".") && wcscmp(Name, L"..");
++}
++
++/* Create a canonical, absolute single directory token. No separator injection.
++ * The existing loader path resolver has a finite path buffer; fail closed
++ * when canonicalization exceeds MAX_PATH instead of truncating the name. */
++static NTSTATUS
++LdrpPhoenixCopyDir(PCWSTR Dir, BOOLEAN RequireAbsolute, PWSTR *Copy)
++{
++    WCHAR Full[MAX_PATH + 1];
++    ULONG Bytes;
++    *Copy = NULL;
++    if (!Dir || !*Dir || wcschr(Dir, L';') ||
++        (RequireAbsolute && !LdrpPhoenixAbsolute(Dir)))
++        return STATUS_INVALID_PARAMETER;
++    Bytes = RtlGetFullPathName_U(Dir, sizeof(Full), Full, NULL);
++    if (!Bytes || Bytes >= sizeof(Full) || wcschr(Full, L';') ||
++        !LdrpPhoenixAbsolute(Full))
++        return STATUS_OBJECT_PATH_SYNTAX_BAD;
++    *Copy = RtlAllocateHeap(RtlGetProcessHeap(), 0, Bytes + sizeof(WCHAR));
++    if (!*Copy) return STATUS_NO_MEMORY;
++    RtlCopyMemory(*Copy, Full, Bytes);
++    (*Copy)[Bytes / sizeof(WCHAR)] = UNICODE_NULL;
++    return STATUS_SUCCESS;
++}
++
++static ULONG
++LdrpPhoenixExpandFlags(ULONG Flags)
++{
++    if (Flags & LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
++        Flags = (Flags & ~LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) | PHX_DEFAULT_EXPANSION;
++    return Flags;
++}
++
++NTSTATUS NTAPI
++LdrPhoenixSetDefaultDllDirectories(ULONG Flags)
++{
++    ULONG_PTR Cookie;
++    if (!Flags || (Flags & ~PHX_DEFAULT_MASK))
++        return STATUS_INVALID_PARAMETER;
++    LdrLockLoaderLock(LDR_LOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, NULL, &Cookie);
++    LdrpPhoenixDefaultFlags = LdrpPhoenixExpandFlags(Flags);
++    LdrUnlockLoaderLock(LDR_UNLOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, Cookie);
++    return STATUS_SUCCESS;
++}
++
++NTSTATUS NTAPI
++LdrPhoenixSetDllDirectory(PCWSTR Dir)
++{
++    NTSTATUS Status;
++    ULONG_PTR Cookie;
++    PWSTR Copy = NULL, Old;
++    if (Dir && *Dir)
++    {
++        Status = LdrpPhoenixCopyDir(Dir, FALSE, &Copy);
++        if (!NT_SUCCESS(Status)) return Status;
++    }
++    LdrLockLoaderLock(LDR_LOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, NULL, &Cookie);
++    Old = LdrpPhoenixUserDir;
++    LdrpPhoenixUserDir = Copy;
++    if (Old) RtlFreeHeap(RtlGetProcessHeap(), 0, Old);
++    LdrUnlockLoaderLock(LDR_UNLOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, Cookie);
++    return STATUS_SUCCESS;
++}
++
++NTSTATUS NTAPI
++LdrPhoenixAddDllDirectory(PCWSTR Dir, PVOID *DirectoryCookie)
++{
++    NTSTATUS Status;
++    ULONG_PTR LockCookie;
++    PWSTR Copy;
++    PPHX_DLL_DIR Entry;
++    UNICODE_STRING NtPath;
++    OBJECT_ATTRIBUTES Attr;
++    FILE_BASIC_INFORMATION Info;
++
++    *DirectoryCookie = NULL;
++    Status = LdrpPhoenixCopyDir(Dir, TRUE, &Copy);
++    if (!NT_SUCCESS(Status)) return Status;
++    if (!RtlDosPathNameToNtPathName_U(Copy, &NtPath, NULL, NULL))
++    {
++        Status = STATUS_OBJECT_PATH_SYNTAX_BAD;
++        goto FailCopy;
++    }
++    InitializeObjectAttributes(&Attr, &NtPath, OBJ_CASE_INSENSITIVE, NULL, NULL);
++    Status = NtQueryAttributesFile(&Attr, &Info);
++    RtlFreeHeap(RtlGetProcessHeap(), 0, NtPath.Buffer);
++    if (!NT_SUCCESS(Status)) goto FailCopy;
++    if (!(Info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY))
++    {
++        Status = STATUS_NOT_A_DIRECTORY;
++        goto FailCopy;
++    }
++    Entry = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(*Entry));
++    if (!Entry)
++    {
++        Status = STATUS_NO_MEMORY;
++        goto FailCopy;
++    }
++
++    LdrLockLoaderLock(LDR_LOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, NULL, &LockCookie);
++    if (LdrpPhoenixNextCookie == ~(ULONG_PTR)0)
++    {
++        LdrUnlockLoaderLock(LDR_UNLOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, LockCookie);
++        RtlFreeHeap(RtlGetProcessHeap(), 0, Entry);
++        Status = STATUS_INSUFFICIENT_RESOURCES;
++        goto FailCopy;
++    }
++    Entry->Cookie = ++LdrpPhoenixNextCookie;
++    Entry->Path = Copy;
++    Entry->Next = LdrpPhoenixDirs;
++    LdrpPhoenixDirs = Entry;
++    *DirectoryCookie = (PVOID)Entry->Cookie;
++    LdrUnlockLoaderLock(LDR_UNLOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, LockCookie);
++    return STATUS_SUCCESS;
++
++FailCopy:
++    RtlFreeHeap(RtlGetProcessHeap(), 0, Copy);
++    return Status;
++}
++
++NTSTATUS NTAPI
++LdrPhoenixRemoveDllDirectory(PVOID DirectoryCookie)
++{
++    ULONG_PTR LockCookie;
++    PPHX_DLL_DIR *Link, Entry;
++    if (!DirectoryCookie) return STATUS_INVALID_PARAMETER;
++    LdrLockLoaderLock(LDR_LOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, NULL, &LockCookie);
++    for (Link = &LdrpPhoenixDirs; (Entry = *Link); Link = &Entry->Next)
++    {
++        if (Entry->Cookie == (ULONG_PTR)DirectoryCookie)
++        {
++            *Link = Entry->Next;
++            RtlFreeHeap(RtlGetProcessHeap(), 0, Entry->Path);
++            RtlFreeHeap(RtlGetProcessHeap(), 0, Entry);
++            LdrUnlockLoaderLock(LDR_UNLOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, LockCookie);
++            return STATUS_SUCCESS;
++        }
++    }
++    LdrUnlockLoaderLock(LDR_UNLOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, LockCookie);
++    return STATUS_INVALID_PARAMETER;
++}
++
++/* Append a nonempty absolute directory token, with no delimiters at either
++ * end of the finished path. Empty policy is represented by an allocated L""
++ * and is handled explicitly by restricted resolution, never as a CWD token. */
++static NTSTATUS
++LdrpPhoenixAppend(PWSTR Path, SIZE_T *Used, PCWSTR Dir, SIZE_T Chars)
++{
++    SIZE_T i;
++    if (!Chars || !LdrpPhoenixAbsolute(Dir))
++        return STATUS_OBJECT_PATH_SYNTAX_BAD;
++    for (i = 0; i < Chars; ++i)
++        if (!Dir[i] || Dir[i] == L';') return STATUS_INVALID_PARAMETER;
++    if (Chars >= UNICODE_STRING_MAX_CHARS - *Used - (*Used != 0))
++        return STATUS_NAME_TOO_LONG;
++    if (*Used) Path[(*Used)++] = L';';
++    RtlCopyMemory(Path + *Used, Dir, Chars * sizeof(WCHAR));
++    *Used += Chars;
++    Path[*Used] = UNICODE_NULL;
++    return STATUS_SUCCESS;
++}
++
++static SIZE_T
++LdrpPhoenixDirectoryLength(PCWSTR File)
++{
++    PCWSTR p, Last = NULL;
++    for (p = File; *p; ++p)
++        if (*p == L'\\' || *p == L'/') Last = p;
++    return Last ? Last - File + 1 : 0; /* Include root separator. */
++}
++
++/* Return an immutable process heap snapshot for this load. NULL represents
++ * legacy policy, allocated empty path represents restricted no directories.
++ * The caller frees the snapshot. The loader lock serializes directory state. */
++NTSTATUS NTAPI
++LdrPhoenixGetDllPath(PCWSTR Name, ULONG LoadFlags, PWSTR *Path)
++{
++    ULONG_PTR Cookie;
++    ULONG Flags;
++    PWSTR Buffer = NULL;
++    SIZE_T Used = 0, Chars;
++    PCWSTR App;
++    WCHAR SystemDir[MAX_PATH + 1];
++    PPHX_DLL_DIR Entry;
++    NTSTATUS Status = STATUS_SUCCESS;
++
++    *Path = NULL;
++    LdrLockLoaderLock(LDR_LOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, NULL, &Cookie);
++    Flags = LoadFlags & PHX_SEARCH_MASK;
++    if (!Flags) Flags = LdrpPhoenixDefaultFlags;
++
++    /* Reject modern flags that are not implemented, even without policy. */
++    if (LoadFlags & 0xe000)
++    {
++        Status = STATUS_NOT_SUPPORTED;
++        goto Done;
++    }
++    if (!Flags) goto Done;
++
++    if (LoadFlags & ~(PHX_SEARCH_MASK | DONT_RESOLVE_DLL_REFERENCES |
++                      LOAD_LIBRARY_AS_DATAFILE))
++    {
++        Status = STATUS_INVALID_PARAMETER;
++        goto Done;
++    }
++    Flags = LdrpPhoenixExpandFlags(Flags);
++    if (!LdrpPhoenixValidName(Name) ||
++        ((Flags & LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR) && !LdrpPhoenixAbsolute(Name)))
++    {
++        Status = STATUS_INVALID_PARAMETER;
++        goto Done;
++    }
++
++    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, UNICODE_STRING_MAX_BYTES);
++    if (!Buffer)
++    {
++        Status = STATUS_NO_MEMORY;
++        goto Done;
++    }
++    Buffer[0] = UNICODE_NULL;
++    if (Flags & LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR)
++    {
++        Chars = LdrpPhoenixDirectoryLength(Name);
++        Status = LdrpPhoenixAppend(Buffer, &Used, Name, Chars);
++        if (!NT_SUCCESS(Status)) goto Done;
++    }
++    if (Flags & LOAD_LIBRARY_SEARCH_APPLICATION_DIR)
++    {
++        App = NtCurrentPeb()->ProcessParameters->ImagePathName.Buffer;
++        if (!App) { Status = STATUS_INVALID_PARAMETER; goto Done; }
++        Chars = LdrpPhoenixDirectoryLength(App);
++        Status = LdrpPhoenixAppend(Buffer, &Used, App, Chars);
++        if (!NT_SUCCESS(Status)) goto Done;
++    }
++    if (Flags & LOAD_LIBRARY_SEARCH_USER_DIRS)
++    {
++        if (LdrpPhoenixUserDir)
++        {
++            Status = LdrpPhoenixAppend(Buffer, &Used, LdrpPhoenixUserDir, wcslen(LdrpPhoenixUserDir));
++            if (!NT_SUCCESS(Status)) goto Done;
++        }
++        for (Entry = LdrpPhoenixDirs; Entry; Entry = Entry->Next)
++        {
++            Status = LdrpPhoenixAppend(Buffer, &Used, Entry->Path, wcslen(Entry->Path));
++            if (!NT_SUCCESS(Status)) goto Done;
++        }
++    }
++    if (Flags & LOAD_LIBRARY_SEARCH_SYSTEM32)
++    {
++        Chars = wcslen(SharedUserData->NtSystemRoot);
++        if (Chars + 10 >= RTL_NUMBER_OF(SystemDir))
++        {
++            Status = STATUS_NAME_TOO_LONG;
++            goto Done;
++        }
++        wcscpy(SystemDir, SharedUserData->NtSystemRoot);
++        if (Chars && SystemDir[Chars-1] != L'\\') wcscat(SystemDir, L"\\");
++        wcscat(SystemDir, L"System32");
++        Status = LdrpPhoenixAppend(Buffer, &Used, SystemDir, wcslen(SystemDir));
++        if (!NT_SUCCESS(Status)) goto Done;
++    }
++
++Done:
++    if (NT_SUCCESS(Status))
++        *Path = Buffer;
++    else if (Buffer)
++        RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
++    LdrUnlockLoaderLock(LDR_UNLOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, Cookie);
++    return Status;
++}
++
++/* Mark the path for native resolver and forwarded import handling. The
++ * snapshot lives until this load returns, including recursive dependencies. */
++NTSTATUS NTAPI
++LdrPhoenixLoadDll(PWSTR Path, PULONG DllCharacteristics,
++                  PUNICODE_STRING DllName, PVOID *BaseAddress)
++{
++    ULONG_PTR Cookie;
++    PWSTR Previous;
++    NTSTATUS Status;
++    if (!Path) return STATUS_INVALID_PARAMETER;
++    LdrLockLoaderLock(LDR_LOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, NULL, &Cookie);
++    Previous = LdrpPhoenixActivePath;
++    LdrpPhoenixActivePath = Path;
++    _SEH2_TRY
++    {
++        Status = LdrLoadDll(Path, DllCharacteristics, DllName, BaseAddress);
++    }
++    _SEH2_FINALLY
++    {
++        LdrpPhoenixActivePath = Previous;
++        LdrUnlockLoaderLock(LDR_UNLOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, Cookie);
++    }
++    _SEH2_END;
++    return Status;
++}
++
++#endif /* _M_AMD64 */
+diff --git a/dll/ntdll/ldr/ldrutils.c b/dll/ntdll/ldr/ldrutils.c
+index b9a26d2f..07d98ea3 100644
+--- a/dll/ntdll/ldr/ldrutils.c
++++ b/dll/ntdll/ldr/ldrutils.c
+@@ -679,6 +679,15 @@ LdrpResolveDllName(PWSTR DllPath,
+     ULONG Length;
+     ULONG BufSize = 500;
+ 
++#ifdef _M_AMD64
++    if (DllPath && DllPath == LdrpPhoenixActivePath)
++    {
++        if (!LdrpPhoenixValidName(DllName) ||
++            (!*DllPath && RtlDetermineDosPathNameType_U(DllName) == RtlPathTypeRelative))
++            return FALSE;
++    }
++#endif
++
+     /* Allocate space for full DLL name */
+     FullDllName->Buffer = RtlAllocateHeap(LdrpHeap, 0, BufSize + sizeof(UNICODE_NULL));
+     if (!FullDllName->Buffer) return FALSE;
+@@ -1980,6 +1989,10 @@ LdrpCheckForLoadedDll(IN PWSTR DllPath,
+ 
+     /* Check if a dll name was provided */
+     if (!(DllName->Buffer) || !(DllName->Buffer[0])) return FALSE;
++#ifdef _M_AMD64
++    if (DllPath && DllPath == LdrpPhoenixActivePath &&
++        !LdrpPhoenixValidName(DllName->Buffer)) return FALSE;
++#endif
+ 
+     /* FIXME: Warning, "Flag" is used as magic instead of "Static" */
+     /* FIXME: Warning, code does not support redirection at all */
+@@ -2436,6 +2449,9 @@ LdrpLoadDll(IN BOOLEAN Redirected,
+     UNICODE_STRING RawDllName;
+     PLDR_DATA_TABLE_ENTRY LdrEntry;
+     BOOLEAN InInit = LdrpInLdrInit;
++#ifdef _M_AMD64
++    PWSTR OldPolicyPath, OwnedPolicyPath = NULL;
++#endif
+ 
+     /* Save the Raw DLL Name */
+     if (DllName->Length >= sizeof(NameBuffer)) return STATUS_NAME_TOO_LONG;
+@@ -2488,9 +2504,39 @@ LdrpLoadDll(IN BOOLEAN Redirected,
+ 
+     /* Check for init flag and acquire lock */
+     if (!InInit) RtlEnterCriticalSection(&LdrpLoaderLock);
++#ifdef _M_AMD64
++    OldPolicyPath = LdrpPhoenixActivePath;
++#endif
+ 
+     _SEH2_TRY
+     {
++#ifdef _M_AMD64
++        if (!DllPath)
++        {
++            if (OldPolicyPath)
++                DllPath = OldPolicyPath;
++            else
++            {
++                Status = LdrPhoenixGetDllPath(RawDllName.Buffer, 0, &OwnedPolicyPath);
++                if (!NT_SUCCESS(Status)) _SEH2_LEAVE;
++                DllPath = OwnedPolicyPath;
++            }
++        }
++
++        /* A supplied native explicit path is caller-controlled unless it is
++         * the policy snapshot passed by the Win32 entry point. */
++        if (DllPath == OldPolicyPath || OwnedPolicyPath)
++            LdrpPhoenixActivePath = DllPath;
++        else
++            LdrpPhoenixActivePath = NULL;
++
++        if (LdrpPhoenixActivePath && !LdrpPhoenixValidName(RawDllName.Buffer))
++        {
++            Status = STATUS_INVALID_PARAMETER;
++            _SEH2_LEAVE;
++        }
++#endif
++
+         /* Show debug message */
+         if (ShowSnaps)
+         {
+@@ -2632,6 +2678,10 @@ LdrpLoadDll(IN BOOLEAN Redirected,
+     }
+     _SEH2_FINALLY
+     {
++#ifdef _M_AMD64
++        LdrpPhoenixActivePath = OldPolicyPath;
++        if (OwnedPolicyPath) RtlFreeHeap(RtlGetProcessHeap(), 0, OwnedPolicyPath);
++#endif
+         /* Release the lock */
+         if (!InInit) RtlLeaveCriticalSection(&LdrpLoaderLock);
+     }
+diff --git a/dll/win32/kernel32/client/loader.c b/dll/win32/kernel32/client/loader.c
+index 865b339b..88083cf7 100644
+--- a/dll/win32/kernel32/client/loader.c
++++ b/dll/win32/kernel32/client/loader.c
+@@ -118,6 +118,22 @@ LoadLibraryA(LPCSTR lpLibFileName)
+     /* Treat twain_32.dll in a special way (what a surprise...) */
+     if (lpLibFileName && !_strcmpi(lpLibFileName, TwainDllName))
+     {
++#ifdef _M_AMD64
++        /* The legacy TWAIN Windows-directory shortcut must not bypass an
++         * opted-in process policy. */
++        PWSTR PolicyPath = NULL;
++        NTSTATUS PolicyStatus = LdrPhoenixGetDllPath(L"twain_32.dll", 0, &PolicyPath);
++        if (!NT_SUCCESS(PolicyStatus))
++        {
++            BaseSetLastNTError(PolicyStatus);
++            return NULL;
++        }
++        if (PolicyPath)
++        {
++            RtlFreeHeap(RtlGetProcessHeap(), 0, PolicyPath);
++            return LoadLibraryExA(lpLibFileName, NULL, 0);
++        }
++#endif
+         /* Allocate space for the buffer */
+         PathBuffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, MAX_PATH + sizeof(ANSI_NULL));
+         if (PathBuffer)
+@@ -185,7 +201,7 @@ LoadLibraryW(LPCWSTR lpLibFileName)
+ 
+ static
+ NTSTATUS
+-BasepLoadLibraryAsDatafile(PWSTR Path, LPCWSTR Name, HMODULE *hModule)
++BasepLoadLibraryAsDatafile(PWSTR Path, LPCWSTR Name, HMODULE *hModule, BOOL Restricted)
+ {
+     WCHAR FilenameW[MAX_PATH];
+     HANDLE hFile = INVALID_HANDLE_VALUE;
+@@ -211,6 +227,20 @@ BasepLoadLibraryAsDatafile(PWSTR Path, LPCWSTR Name, HMODULE *hModule)
+                                                       NULL,
+                                                       NULL);*/
+ 
++    /* Restricted datafile lookup must not invoke a legacy CWD search. */
++#ifdef _M_AMD64
++    if (Restricted)
++    {
++        ULONG Length;
++        if (!*Path && RtlDetermineDosPathNameType_U(Name) == RtlPathTypeRelative)
++            return STATUS_DLL_NOT_FOUND;
++        Length = RtlDosSearchPath_U(Path, Name, L".DLL", sizeof(FilenameW),
++                                   FilenameW, NULL);
++        if (!Length || Length >= sizeof(FilenameW))
++            return STATUS_DLL_NOT_FOUND;
++    }
++    else
++#endif
+     /* Try to search for it */
+     if (!SearchPathW(Path,
+                      Name,
+@@ -295,6 +325,16 @@ LoadLibraryExW(LPCWSTR lpLibFileName,
+     PWSTR SearchPath;
+     ULONG DllCharacteristics = 0;
+     BOOL FreeString = FALSE;
++    BOOL Restricted = FALSE;
++#ifdef _M_AMD64
++    ULONG_PTR PolicyCookie;
++#endif
++
++    if (!lpLibFileName || !*lpLibFileName)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return NULL;
++    }
+ 
+     /* Check for any flags LdrLoadDll might be interested in */
+     if (dwFlags & DONT_RESOLVE_DLL_REFERENCES)
+@@ -335,13 +375,38 @@ LoadLibraryExW(LPCWSTR lpLibFileName,
+         FreeString = TRUE;
+     }
+ 
+-    /* Compute the load path */
+-    SearchPath = BaseComputeProcessDllPath((dwFlags & LOAD_WITH_ALTERED_SEARCH_PATH) ?
+-                                           DllName.Buffer : NULL,
+-                                           NULL);
++    /* Keep the native policy and its per-load snapshot coherent. */
++#ifdef _M_AMD64
++    Status = LdrLockLoaderLock(0, NULL, &PolicyCookie);
++    if (!NT_SUCCESS(Status))
++    {
++        BaseSetLastNTError(Status);
++        if (FreeString) RtlFreeUnicodeString(&DllName);
++        return NULL;
++    }
++    Status = LdrPhoenixGetDllPath(DllName.Buffer, dwFlags, &SearchPath);
++    if (!NT_SUCCESS(Status))
++    {
++        LdrUnlockLoaderLock(0, PolicyCookie);
++        BaseSetLastNTError(Status);
++        if (FreeString) RtlFreeUnicodeString(&DllName);
++        return NULL;
++    }
++    Restricted = SearchPath != NULL;
++    if (!Restricted)
++#endif
++    {
++        /* Compute the legacy load path */
++        SearchPath = BaseComputeProcessDllPath((dwFlags & LOAD_WITH_ALTERED_SEARCH_PATH) ?
++                                               DllName.Buffer : NULL,
++                                               NULL);
++    }
+     if (!SearchPath)
+     {
+         /* Getting DLL path failed, so set last error, free mem and return */
++#ifdef _M_AMD64
++        LdrUnlockLoaderLock(0, PolicyCookie);
++#endif
+         BaseSetLastNTError(STATUS_NO_MEMORY);
+         if (FreeString) RtlFreeUnicodeString(&DllName);
+         return NULL;
+@@ -356,11 +421,20 @@ LoadLibraryExW(LPCWSTR lpLibFileName,
+             if (!NT_SUCCESS(Status))
+             {
+                 /* It's not loaded yet - so load it up */
+-                Status = BasepLoadLibraryAsDatafile(SearchPath, DllName.Buffer, &hInst);
++                Status = BasepLoadLibraryAsDatafile(SearchPath, DllName.Buffer, &hInst, Restricted);
+             }
+             _SEH2_YIELD(goto done;)
+         }
+ 
++        /* A restricted snapshot is propagated through native forwarding. */
++#ifdef _M_AMD64
++        if (Restricted)
++        {
++            Status = LdrPhoenixLoadDll(SearchPath, &DllCharacteristics,
++                                      &DllName, (PVOID*)&hInst);
++        }
++        else
++#endif
+         /* Call the API Properly */
+         Status = LdrLoadDll(SearchPath,
+                             &DllCharacteristics,
+@@ -369,11 +443,15 @@ LoadLibraryExW(LPCWSTR lpLibFileName,
+     }
+     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+     {
+-        Status = _SEH2_GetExceptionCode();
++        /* Never report success from a failed restricted load. */
++        Status = Restricted ? STATUS_UNSUCCESSFUL : _SEH2_GetExceptionCode();
+     } _SEH2_END;
+ 
+ 
+ done:
++#ifdef _M_AMD64
++    LdrUnlockLoaderLock(0, PolicyCookie);
++#endif
+     /* Free SearchPath buffer */
+     RtlFreeHeap(RtlGetProcessHeap(), 0, SearchPath);
+ 
+diff --git a/dll/win32/kernel32/client/path.c b/dll/win32/kernel32/client/path.c
+index 155aee6d..7494792a 100644
+--- a/dll/win32/kernel32/client/path.c
++++ b/dll/win32/kernel32/client/path.c
+@@ -487,6 +487,10 @@ BaseComputeProcessDllPath(IN LPWSTR FullPath,
+     NTSTATUS Status;
+     ULONG ResultLength;
+     BASE_CURRENT_DIR_PLACEMENT CurrentDirPlacement, OldCurrentDirPlacement;
++#ifdef _M_AMD64
++    ULONG_PTR LoaderCookie;
++    if (!NT_SUCCESS(LdrLockLoaderLock(0, NULL, &LoaderCookie))) return NULL;
++#endif
+ 
+     /* Acquire DLL directory lock */
+     RtlEnterCriticalSection(&BaseDllDirectoryLock);
+@@ -499,6 +503,9 @@ BaseComputeProcessDllPath(IN LPWSTR FullPath,
+ 
+         /* Release DLL directory lock */
+         RtlLeaveCriticalSection(&BaseDllDirectoryLock);
++#ifdef _M_AMD64
++        LdrUnlockLoaderLock(0, LoaderCookie);
++#endif
+ 
+         /* Return dll path */
+         return DllPath;
+@@ -506,6 +513,9 @@ BaseComputeProcessDllPath(IN LPWSTR FullPath,
+ 
+     /* Release DLL directory lock */
+     RtlLeaveCriticalSection(&BaseDllDirectoryLock);
++#ifdef _M_AMD64
++    LdrUnlockLoaderLock(0, LoaderCookie);
++#endif
+ 
+     /* Read the current placement */
+     CurrentDirPlacement = BasepDllCurrentDirPlacement;
+@@ -850,6 +860,70 @@ BasepIsCurDirAllowedForPlainExeNames(VOID)
+ 
+ /* PUBLIC FUNCTIONS ***********************************************************/
+ 
++#ifdef _M_AMD64
++static BOOL
++BasepSetPhoenixDllDirectory(UNICODE_STRING DllDirectory)
++{
++    ULONG_PTR Cookie;
++    NTSTATUS Status;
++    UNICODE_STRING OldDirectory;
++
++    Status = LdrLockLoaderLock(0, NULL, &Cookie);
++    if (!NT_SUCCESS(Status))
++    {
++        RtlFreeUnicodeString(&DllDirectory);
++        BaseSetLastNTError(Status);
++        return FALSE;
++    }
++    Status = LdrPhoenixSetDllDirectory(DllDirectory.Buffer);
++    if (NT_SUCCESS(Status))
++    {
++        RtlEnterCriticalSection(&BaseDllDirectoryLock);
++        OldDirectory = BaseDllDirectory;
++        BaseDllDirectory = DllDirectory;
++        RtlLeaveCriticalSection(&BaseDllDirectoryLock);
++        RtlFreeUnicodeString(&OldDirectory);
++    }
++    else
++    {
++        RtlFreeUnicodeString(&DllDirectory);
++    }
++    LdrUnlockLoaderLock(0, Cookie);
++    if (!NT_SUCCESS(Status)) BaseSetLastNTError(Status);
++    return NT_SUCCESS(Status);
++}
++
++/* Public modern process directory policy APIs. */
++BOOL WINAPI
++SetDefaultDllDirectories(DWORD DirectoryFlags)
++{
++    NTSTATUS Status = LdrPhoenixSetDefaultDllDirectories(DirectoryFlags);
++    if (!NT_SUCCESS(Status)) BaseSetLastNTError(Status);
++    return NT_SUCCESS(Status);
++}
++
++PVOID WINAPI
++AddDllDirectory(PCWSTR NewDirectory)
++{
++    PVOID Cookie;
++    NTSTATUS Status = LdrPhoenixAddDllDirectory(NewDirectory, &Cookie);
++    if (!NT_SUCCESS(Status))
++    {
++        BaseSetLastNTError(Status);
++        return NULL;
++    }
++    return Cookie;
++}
++
++BOOL WINAPI
++RemoveDllDirectory(PVOID DirectoryCookie)
++{
++    NTSTATUS Status = LdrPhoenixRemoveDllDirectory(DirectoryCookie);
++    if (!NT_SUCCESS(Status)) BaseSetLastNTError(Status);
++    return NT_SUCCESS(Status);
++}
++#endif
++
+ /*
+  * @implemented
+  */
+@@ -857,7 +931,10 @@ BOOL
+ WINAPI
+ SetDllDirectoryW(IN LPCWSTR lpPathName)
+ {
+-    UNICODE_STRING OldDirectory, DllDirectory;
++    UNICODE_STRING DllDirectory;
++#ifndef _M_AMD64
++    UNICODE_STRING OldDirectory;
++#endif
+ 
+     if (lpPathName)
+     {
+@@ -877,6 +954,9 @@ SetDllDirectoryW(IN LPCWSTR lpPathName)
+         RtlInitUnicodeString(&DllDirectory, NULL);
+     }
+ 
++#ifdef _M_AMD64
++    return BasepSetPhoenixDllDirectory(DllDirectory);
++#else
+     RtlEnterCriticalSection(&BaseDllDirectoryLock);
+ 
+     OldDirectory = BaseDllDirectory;
+@@ -886,6 +966,7 @@ SetDllDirectoryW(IN LPCWSTR lpPathName)
+ 
+     RtlFreeUnicodeString(&OldDirectory);
+     return TRUE;
++#endif
+ }
+ 
+ /*
+@@ -896,7 +977,10 @@ WINAPI
+ SetDllDirectoryA(IN LPCSTR lpPathName)
+ {
+     ANSI_STRING AnsiDllDirectory;
+-    UNICODE_STRING OldDirectory, DllDirectory;
++    UNICODE_STRING DllDirectory;
++#ifndef _M_AMD64
++    UNICODE_STRING OldDirectory;
++#endif
+     NTSTATUS Status;
+ 
+     if (lpPathName)
+@@ -926,6 +1010,9 @@ SetDllDirectoryA(IN LPCSTR lpPathName)
+         RtlInitUnicodeString(&DllDirectory, NULL);
+     }
+ 
++#ifdef _M_AMD64
++    return BasepSetPhoenixDllDirectory(DllDirectory);
++#else
+     RtlEnterCriticalSection(&BaseDllDirectoryLock);
+ 
+     OldDirectory = BaseDllDirectory;
+@@ -935,6 +1022,7 @@ SetDllDirectoryA(IN LPCSTR lpPathName)
+ 
+     RtlFreeUnicodeString(&OldDirectory);
+     return TRUE;
++#endif
+ }
+ 
+ /*
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index c61453be..1c7bb4ac 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -1364,3 +1364,8 @@
+ 
+ ; Phoenix AMD64 actual backing-page discard.
+ @ stdcall -arch=x86_64 -version=0x600+ DiscardVirtualMemory(ptr ptr)
++
++; Phoenix AMD64 process-restricted loader policy (append exports).
++@ stdcall -arch=x86_64 -version=0x600+ SetDefaultDllDirectories(long)
++@ stdcall -arch=x86_64 -version=0x600+ AddDllDirectory(wstr)
++@ stdcall -arch=x86_64 -version=0x600+ RemoveDllDirectory(ptr)
+diff --git a/sdk/include/ndk/umfuncs.h b/sdk/include/ndk/umfuncs.h
+index 7c6618c4..62f6ad99 100644
+--- a/sdk/include/ndk/umfuncs.h
++++ b/sdk/include/ndk/umfuncs.h
+@@ -163,6 +163,16 @@ LdrLoadDll(
+     _Out_ PVOID *BaseAddress
+ );
+ 
++#ifdef _M_AMD64
++NTSTATUS NTAPI LdrPhoenixSetDefaultDllDirectories(ULONG Flags);
++NTSTATUS NTAPI LdrPhoenixSetDllDirectory(PCWSTR Dir);
++NTSTATUS NTAPI LdrPhoenixAddDllDirectory(PCWSTR Dir, PVOID *DirectoryCookie);
++NTSTATUS NTAPI LdrPhoenixRemoveDllDirectory(PVOID DirectoryCookie);
++NTSTATUS NTAPI LdrPhoenixGetDllPath(PCWSTR Name, ULONG LoadFlags, PWSTR *Path);
++NTSTATUS NTAPI LdrPhoenixLoadDll(PWSTR Path, PULONG DllCharacteristics,
++                                PUNICODE_STRING DllName, PVOID *BaseAddress);
++#endif
++
+ PIMAGE_BASE_RELOCATION
+ NTAPI
+ LdrProcessRelocationBlock(
