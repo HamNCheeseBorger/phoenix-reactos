@@ -1,0 +1,256 @@
+diff --git a/dll/ntdll/def/ntdll.spec b/dll/ntdll/def/ntdll.spec
+index b64d2c7b..6c543912 100644
+--- a/dll/ntdll/def/ntdll.spec
++++ b/dll/ntdll/def/ntdll.spec
+@@ -1946,3 +1946,7 @@
+ ; Phoenix AMD64 precise UTC clock syscall, append to preserve ordinals.
+ @ stdcall -arch=x86_64 -version=0x600+ NtQuerySystemTimePrecise(ptr)
+ @ stdcall -arch=x86_64 -version=0x600+ ZwQuerySystemTimePrecise(ptr)
++
++; Phoenix private native memory discard.
++@ stdcall -arch=x86_64 -version=0x600+ NtDiscardVirtualMemory(ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ ZwDiscardVirtualMemory(ptr ptr)
+diff --git a/dll/win32/kernel32/client/virtmem.c b/dll/win32/kernel32/client/virtmem.c
+index e2ae0762..e318e013 100644
+--- a/dll/win32/kernel32/client/virtmem.c
++++ b/dll/win32/kernel32/client/virtmem.c
+@@ -416,4 +416,17 @@ MapUserPhysicalPagesScatter(IN PVOID *VirtualAddresses,
+     return TRUE;
+ }
+ 
++/* Discard physical backing while preserving the committed range. This API
++ * returns a Win32 error code directly (not a boolean or LastError). */
++DWORD
++WINAPI
++DiscardVirtualMemory(IN PVOID VirtualAddress, IN SIZE_T Size)
++{
++#ifdef _M_AMD64
++    return RtlNtStatusToDosError(NtDiscardVirtualMemory(VirtualAddress, Size));
++#else
++    return ERROR_NOT_SUPPORTED;
++#endif
++}
++
+ /* EOF */
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index 12f46d50..c61453be 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -1361,3 +1361,6 @@
+ 
+ ; Phoenix AMD64 precise UTC time, backed by the kernel clock.
+ @ stdcall -arch=x86_64 -version=0x600-0x601 GetSystemTimePreciseAsFileTime(ptr)
++
++; Phoenix AMD64 actual backing-page discard.
++@ stdcall -arch=x86_64 -version=0x600+ DiscardVirtualMemory(ptr ptr)
+diff --git a/ntoskrnl/include/internal/napi.h b/ntoskrnl/include/internal/napi.h
+index 82e79c88..c917087c 100644
+--- a/ntoskrnl/include/internal/napi.h
++++ b/ntoskrnl/include/internal/napi.h
+@@ -9,6 +9,7 @@
+ NTSTATUS NTAPI NtOpenKeyEx(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess,
+                            POBJECT_ATTRIBUTES ObjectAttributes, ULONG OpenOptions);
+ NTSTATUS NTAPI NtQuerySystemTimePrecise(PLARGE_INTEGER SystemTime);
++NTSTATUS NTAPI NtDiscardVirtualMemory(PVOID BaseAddress, SIZE_T Size);
+ 
+ #define SVC_(name, argcount) (ULONG_PTR)Nt##name,
+ ULONG_PTR MainSSDT[] = {
+diff --git a/ntoskrnl/include/sysfuncs.h b/ntoskrnl/include/sysfuncs.h
+index 3fd9bb41..0ece5b80 100644
+--- a/ntoskrnl/include/sysfuncs.h
++++ b/ntoskrnl/include/sysfuncs.h
+@@ -305,4 +305,5 @@
+     SVC_(GetNlsSectionPtr, 5)
+     SVC_(OpenKeyEx, 4)
+     SVC_(QuerySystemTimePrecise, 1)
++    SVC_(DiscardVirtualMemory, 2)
+ #endif
+diff --git a/ntoskrnl/mm/ARM3/virtual.c b/ntoskrnl/mm/ARM3/virtual.c
+index a24c7496..1e5e92af 100644
+--- a/ntoskrnl/mm/ARM3/virtual.c
++++ b/ntoskrnl/mm/ARM3/virtual.c
+@@ -5958,3 +5958,165 @@ MmGetPhysicalAddress(PVOID Address)
+ 
+ 
+ /* EOF */
++
++#ifdef _M_AMD64
++/* Look up an existing leaf without faulting in paging structures. A zero
++ * ancestor denotes an untouched range; nonresident tables and large pages
++ * are deliberately unsupported in this first implementation.
++ * The address-space, working-set and PFN locks are held by the caller. */
++static NTSTATUS
++MiDiscardLookupPte(PVOID Address, PMMPTE *Leaf)
++{
++    *Leaf = NULL;
++    if (!MiAddressToPxe(Address)->u.Long)
++        return STATUS_SUCCESS;
++    if (!MiAddressToPxe(Address)->u.Hard.Valid)
++        return STATUS_NOT_SUPPORTED;
++    if (!MiAddressToPpe(Address)->u.Long)
++        return STATUS_SUCCESS;
++    if (!MiAddressToPpe(Address)->u.Hard.Valid ||
++        MiAddressToPpe(Address)->u.Hard.LargePage)
++        return STATUS_NOT_SUPPORTED;
++    if (!MiAddressToPde(Address)->u.Long)
++        return STATUS_SUCCESS;
++    if (!MiAddressToPde(Address)->u.Hard.Valid ||
++        MiAddressToPde(Address)->u.Hard.LargePage)
++        return STATUS_NOT_SUPPORTED;
++    *Leaf = MiAddressToPte(Address);
++    return STATUS_SUCCESS;
++}
++#endif
++
++/* Phoenix private native syscall: discard backing pages without changing
++ * allocation or commitment. Validate absolutely every page before mutation.
++ * ARM3's current TLB flush is local; the first implementation is UP only. */
++NTSTATUS
++NTAPI
++NtDiscardVirtualMemory(IN PVOID BaseAddress, IN SIZE_T Size)
++{
++#ifdef _M_AMD64
++    PEPROCESS Process = PsGetCurrentProcess();
++    PETHREAD Thread = PsGetCurrentThread();
++    PMMSUPPORT Space;
++    PMMVAD Vad;
++    PMMPTE Leaf;
++    PMMPFN Pfn, TablePfn;
++    MMPTE Entry;
++    ULONG_PTR Start = (ULONG_PTR)BaseAddress, End, Va;
++    PFN_NUMBER Frame;
++    KIRQL Irql;
++    NTSTATUS Status = STATUS_SUCCESS;
++    ULONG Pass;
++
++    PAGED_CODE();
++
++    if (!Size || (Start & (PAGE_SIZE - 1)) ||
++        (Size & (PAGE_SIZE - 1)) ||
++        Start < (ULONG_PTR)MM_LOWEST_USER_ADDRESS ||
++        Start > (ULONG_PTR)MM_HIGHEST_USER_ADDRESS ||
++        Size - 1 > (ULONG_PTR)MM_HIGHEST_USER_ADDRESS - Start)
++        return STATUS_INVALID_PARAMETER;
++
++    /* Bound time holding the PFN lock; never perform a partial discard. */
++    if (KeNumberProcessors != 1 || Size > 64 * 1024 * 1024)
++        return STATUS_NOT_SUPPORTED;
++
++    End = Start + Size;
++    Space = MmGetCurrentAddressSpace();
++    MmLockAddressSpace(Space);
++    if (Process->VmDeleted)
++    {
++        Status = STATUS_PROCESS_IS_TERMINATING;
++        goto UnlockSpace;
++    }
++
++    Vad = MiLocateAddress(BaseAddress);
++    if (!Vad || MI_IS_MEMORY_AREA_VAD(Vad) ||
++        Vad->EndingVpn < ((End - 1) >> PAGE_SHIFT) ||
++        !Vad->u.VadFlags.PrivateMemory ||
++        Vad->u.VadFlags.VadType != VadNone ||
++        Vad->u.VadFlags.NoChange)
++    {
++        Status = STATUS_MEMORY_NOT_ALLOCATED;
++        goto UnlockSpace;
++    }
++
++    MiLockProcessWorkingSetUnsafe(Process, Thread);
++    Irql = MiAcquirePfnLock();
++
++    /* First pass validates all pages. The same locks exclude changes to
++     * mappings, pin state and PFN allocation between the two passes. */
++    for (Pass = 0; Pass != 2; ++Pass)
++    {
++        for (Va = Start; Va < End; Va += PAGE_SIZE)
++        {
++            Status = MiDiscardLookupPte((PVOID)Va, &Leaf);
++            if (!NT_SUCCESS(Status))
++                goto UnlockPfn;
++
++            if (!Leaf || !Leaf->u.Long)
++            {
++                if (!Vad->u.VadFlags.MemCommit ||
++                    Vad->u.VadFlags.Protection != MM_READWRITE)
++                {
++                    Status = STATUS_INVALID_PAGE_PROTECTION;
++                    goto UnlockPfn;
++                }
++                continue; /* Implicit committed demand-zero page. */
++            }
++
++            Entry = *Leaf;
++            if (!Entry.u.Hard.Valid)
++            {
++                if (Entry.u.Long != DemandZeroPte.u.Long)
++                {
++                    Status = STATUS_INVALID_PAGE_PROTECTION;
++                    goto UnlockPfn;
++                }
++                continue; /* Explicit committed demand-zero page. */
++            }
++
++            Frame = PFN_FROM_PTE(&Entry);
++            Pfn = MiGetPfnEntry(Frame);
++            if (!Entry.u.Hard.Owner || !Pfn || !MiIsPfnInUse(Pfn) ||
++                MI_IS_ROS_PFN(Pfn) || Pfn->u3.e1.PrototypePte ||
++                Pfn->u4.AweAllocation ||
++                Pfn->OriginalPte.u.Soft.Protection != MM_READWRITE)
++            {
++                Status = STATUS_INVALID_PAGE_PROTECTION;
++                goto UnlockPfn;
++            }
++
++            if (Pfn->u3.e2.ReferenceCount != 1 || Pfn->u2.ShareCount != 1 ||
++                Pfn->u3.e1.WriteInProgress ||
++                MI_IS_LOCKED_VA(Pfn, MAP_PROCESS | MAP_SYSTEM) ||
++                (PMMPTE)((ULONG_PTR)Pfn->PteAddress & ~1ULL) != Leaf)
++            {
++                Status = STATUS_NOT_SUPPORTED;
++                goto UnlockPfn;
++            }
++
++            if (Pass == 0) continue;
++
++            /* A valid PTE becomes a nonzero demand-zero PTE: the page
++             * table's used-entry count and VAD commitment stay unchanged.
++             * Invalidate the local TLB before releasing the old frame. */
++            TablePfn = MiGetPfnEntry(Pfn->u4.PteFrame);
++            MI_WRITE_INVALID_PTE(Leaf, DemandZeroPte);
++            KeInvalidateTlbEntry((PVOID)Va);
++            MiDecrementShareCount(TablePfn, Pfn->u4.PteFrame);
++            MI_SET_PFN_DELETED(Pfn);
++            MiDecrementShareCount(Pfn, Frame);
++        }
++    }
++
++UnlockPfn:
++    MiReleasePfnLock(Irql);
++    MiUnlockProcessWorkingSetUnsafe(Process, Thread);
++UnlockSpace:
++    MmUnlockAddressSpace(Space);
++    return Status;
++#else
++    return STATUS_NOT_SUPPORTED;
++#endif
++}
+diff --git a/sdk/include/ndk/mmfuncs.h b/sdk/include/ndk/mmfuncs.h
+index 9ab3fdde..bdc1a375 100644
+--- a/sdk/include/ndk/mmfuncs.h
++++ b/sdk/include/ndk/mmfuncs.h
+@@ -105,6 +105,14 @@ NtAllocateVirtualMemory(
+     _In_ ULONG Protect
+ );
+ 
++NTSYSCALLAPI
++NTSTATUS
++NTAPI
++NtDiscardVirtualMemory(
++    _In_ PVOID BaseAddress,
++    _In_ SIZE_T Size
++);
++
+ NTSYSCALLAPI
+ NTSTATUS
+ NTAPI
