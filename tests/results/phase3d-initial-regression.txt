@@ -1,0 +1,18 @@
+PHOENIX PHASE 3D (process 64-bit)
+GetSystemTimePreciseAsFileTime export                 PASS
+NtQuerySystemTimePrecise export                       PASS
+ZwQuerySystemTimePrecise export                       PASS
+Precise output is valid UTC FILETIME                  PASS
+Native syscall writes actual UTC                      PASS
+Native Zw alias writes actual UTC                     PASS
+Native syscall probes inaccessible pointer            FAIL
+QPC frequency available                               PASS
+  Same coarse tick pairs=20000, advancing pairs=15782, backward=0, outside=0
+Precise clock advances within coarse ticks            PASS
+No backward clock steps during tight loop             PASS
+Precise clock remains near coarse UTC                 PASS
+  Sleep UTC delta=2425360, QPC delta=2440501 (100ns)
+Clock follows elapsed counter time across sleep       PASS
+  Cross-CPU test not applicable to single visible CPU
+SUMMARY pass=11 fail=1 skip=0
+COMPLETE
