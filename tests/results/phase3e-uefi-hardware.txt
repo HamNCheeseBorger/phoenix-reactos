@@ -1,0 +1,17 @@
+PHOENIX PHASE 3E VIRTUAL HARDWARE CHECK (no physical machine or host disk)
+QEMU/KVM pc-q35-8.2, OVMF non-Secure-Boot, 2 configured vCPUs, 2048 MiB, NIC none; blank 512 MiB virtual NVMe, qemu-xhci, USB keyboard/tablet.
+Observed UEFI graphical LiveCD wizard, then detached USB HID from disposable VM to use PS/2. Reached desktop and command prompt NUMBER_OF_PROCESSORS=1.
+Filtered synthetic guest serial evidence:
+UEFI EntryPoint: Starting freeldr from UEFI(/boot/freeldr/freeldr/disk/partition.c:216) fixme: DiskGetPartitionEntry() unimplemented for RAW
+(/hal/halx86/apic/halinit.c:48) Using HAL: APIC UP DBG
+(/hal/halx86/acpi/madt.c:320) Physical processor count: 2
+(/drivers/usb/usbxhci/hc.cpp:588) Controller 1b36:000d rev 01 errata 0x4 0x0 internal 0x0
+(/drivers/usb/usbxhci/mmio.cpp:197) HCSPARAMS1 0x00000000 reports no device slots
+(/drivers/usb/usbxhci/mmio.cpp:107) Capability registers rejected 0xc000000d
+(/drivers/usb/usbxhci/hc.cpp:1263) Register prepare failed 0xc000000d
+(/drivers/usb/usbxhci/hc.cpp:1306) Controller [kernel-address] failed to prepare hardware 0xc000000d
+(/ntoskrnl/io/iomgr/device.c:455) Unloading driver '\Driver\usbxhci' (automatic)
+(/base/services/umpnpmgr/install.c:245) InstallDevice failed for DeviceInstance 'PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01\3&a5c7842&03'
+(/base/services/umpnpmgr/install.c:245) InstallDevice failed for DeviceInstance 'PCI\VEN_1B36&DEV_0010&SUBSYS_11001AF4&REV_02\3&a5c7842&02'
+(/base/services/umpnpmgr/install.c:245) InstallDevice failed for DeviceInstance 'PCI\VEN_1B36&DEV_0010&SUBSYS_11001AF4&REV_02\3&a5c7842&02'
+Results: UEFI boot PASS; NVMe device installation FAIL; xHCI initialization FAIL; SMP execution not established (UP HAL).
