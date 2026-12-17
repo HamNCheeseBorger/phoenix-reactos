@@ -1,0 +1,44 @@
+PHOENIX PHASE 3E (process 64-bit)
+DiscardVirtualMemory export                              PASS
+Native Nt/Zw discard exports                             PASS
+Working set query export                                 PASS
+Allocate 4 committed RW private pages                    PASS
+Touched pages resident before discard                    PASS
+  Discard middle pages error=0
+Discard middle pages succeeds                            PASS
+Discarded pages no longer resident                       PASS
+Neighboring pages stay resident and unchanged            PASS
+Discarded range still committed RW, same allocation      PASS
+Phoenix demand-zero backing observed on re-access        PASS
+Discarded pages writable and resident again              PASS
+Reject unaligned address without changing data           PASS
+Reject non-page-multiple size, preserve data             PASS
+Reject zero-size range                                   PASS
+Reject overflow/invalid range                            PASS
+Set one page read-only                                   PASS
+Mixed protection rejected for entire range               PASS
+Lock one page in memory                                  PASS
+Locked page rejects whole discard atomically             PASS
+Original VirtualLock can still be released               PASS
+Native syscall works on own private page                 PASS
+Native Zw alias discards backing                         PASS
+Repeated write/discard cycles reclaim residency          PASS
+Release allocation after discarded pages                 PASS
+Reserve uncommitted private allocation                   PASS
+Commit only middle two pages                             PASS
+Uncommitted tail rejects discard atomically              PASS
+Explicitly committed partial reservation discards        PASS
+Partial commitment survives discard                      PASS
+Refault explicit committed page                          PASS
+Release partial reservation                              PASS
+Allocate untouched committed region                      PASS
+Untouched committed page stays nonresident               PASS
+Mixed resident/untouched discard succeeds                PASS
+Map shared memory view                                   PASS
+Mapped view rejected and content unchanged               PASS
+Allocate range spanning multiple page tables             PASS
+Discard across paging-table boundaries                   PASS
+All discarded pages are nonresident                      PASS
+Refault across page tables and release                   PASS
+SUMMARY pass=40 fail=0 skip=0
+COMPLETE
