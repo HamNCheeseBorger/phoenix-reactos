@@ -1,0 +1,240 @@
+diff --git a/dll/ntdll/def/ntdll.spec b/dll/ntdll/def/ntdll.spec
+index 38539448..b64d2c7b 100644
+--- a/dll/ntdll/def/ntdll.spec
++++ b/dll/ntdll/def/ntdll.spec
+@@ -1942,3 +1942,7 @@
+ ; Phoenix: native registry open with options.
+ @ stdcall -version=0x600+ NtOpenKeyEx(ptr long ptr long)
+ @ stdcall -version=0x600+ ZwOpenKeyEx(ptr long ptr long)
++
++; Phoenix AMD64 precise UTC clock syscall, append to preserve ordinals.
++@ stdcall -arch=x86_64 -version=0x600+ NtQuerySystemTimePrecise(ptr)
++@ stdcall -arch=x86_64 -version=0x600+ ZwQuerySystemTimePrecise(ptr)
+diff --git a/dll/win32/kernel32/client/time.c b/dll/win32/kernel32/client/time.c
+index 4047720d..d5a0664e 100644
+--- a/dll/win32/kernel32/client/time.c
++++ b/dll/win32/kernel32/client/time.c
+@@ -142,7 +142,17 @@ VOID
+ WINAPI
+ GetSystemTimePreciseAsFileTime(OUT PFILETIME lpFileTime)
+ {
+-    STUB;
++#ifdef _M_AMD64
++    LARGE_INTEGER Time;
++    NTSTATUS Status = NtQuerySystemTimePrecise(&Time);
++    if (NT_SUCCESS(Status))
++    {
++        lpFileTime->dwLowDateTime = Time.LowPart;
++        lpFileTime->dwHighDateTime = Time.HighPart;
++        return;
++    }
++#endif
++    GetSystemTimeAsFileTime(lpFileTime);
+ }
+ 
+ /*
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index 280fa4ba..12f46d50 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -1358,3 +1358,6 @@
+ 
+ ; Phoenix native AMD64 extended working-set snapshot.
+ @ stdcall -arch=x86_64 -version=0x600+ K32QueryWorkingSetEx(ptr ptr long) QueryWorkingSetEx
++
++; Phoenix AMD64 precise UTC time, backed by the kernel clock.
++@ stdcall -arch=x86_64 -version=0x600-0x601 GetSystemTimePreciseAsFileTime(ptr)
+diff --git a/ntoskrnl/ex/time.c b/ntoskrnl/ex/time.c
+index c812d040..2361347d 100644
+--- a/ntoskrnl/ex/time.c
++++ b/ntoskrnl/ex/time.c
+@@ -597,6 +597,43 @@ NtQuerySystemTime(OUT PLARGE_INTEGER SystemTime)
+     return STATUS_SUCCESS;
+ }
+ 
++/* Phoenix NT6 extension, returning the interpolated UTC clock on AMD64. */
++NTSTATUS
++NTAPI
++NtQuerySystemTimePrecise(OUT PLARGE_INTEGER SystemTime)
++{
++#ifdef _M_AMD64
++    LARGE_INTEGER Time;
++    PAGED_CODE();
++
++    /* A user buffer must be wholly within the user address range.
++     * Reject the null/low page before touching it, even if mapped. */
++    if (ExGetPreviousMode() != KernelMode &&
++        ((ULONG_PTR)SystemTime < (ULONG_PTR)MM_LOWEST_USER_ADDRESS ||
++         (ULONG_PTR)SystemTime > (ULONG_PTR)MmUserProbeAddress - sizeof(*SystemTime)))
++        return STATUS_ACCESS_VIOLATION;
++
++    KiQuerySystemTimePrecise(&Time);
++    _SEH2_TRY
++    {
++        if (ExGetPreviousMode() != KernelMode)
++            ProbeForWriteLargeInteger(SystemTime);
++        *SystemTime = Time;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        /* This handler surrounds only a probe/copy to the output buffer.
++         * The AMD64 GCC PSEH exception-code accessor has returned bogus
++         * success-range values here. Reject the failed buffer explicitly. */
++        _SEH2_YIELD(return STATUS_ACCESS_VIOLATION);
++    }
++    _SEH2_END;
++    return STATUS_SUCCESS;
++#else
++    return STATUS_NOT_IMPLEMENTED;
++#endif
++}
++
+ /*
+  * @implemented
+  */
+diff --git a/ntoskrnl/include/internal/ke.h b/ntoskrnl/include/internal/ke.h
+index ba0c93f4..aeb58cc1 100644
+--- a/ntoskrnl/include/internal/ke.h
++++ b/ntoskrnl/include/internal/ke.h
+@@ -151,6 +151,9 @@ extern ULONG KeTimeIncrement;
+ extern ULONG KeTimeAdjustment;
+ extern BOOLEAN KiTimeAdjustmentEnabled;
+ extern LONG KiTickOffset;
++#ifdef _M_AMD64
++VOID NTAPI KiQuerySystemTimePrecise(OUT PLARGE_INTEGER SystemTime);
++#endif
+ extern ULONG KiFreezeFlag;
+ extern ULONG KiDPCTimeout;
+ extern PGDI_BATCHFLUSH_ROUTINE KeGdiFlushUserBatch;
+diff --git a/ntoskrnl/include/internal/napi.h b/ntoskrnl/include/internal/napi.h
+index 3c4e1b00..82e79c88 100644
+--- a/ntoskrnl/include/internal/napi.h
++++ b/ntoskrnl/include/internal/napi.h
+@@ -8,6 +8,7 @@
+ /* Phoenix: native extended key open, appended to NT6 syscall table. */
+ NTSTATUS NTAPI NtOpenKeyEx(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess,
+                            POBJECT_ATTRIBUTES ObjectAttributes, ULONG OpenOptions);
++NTSTATUS NTAPI NtQuerySystemTimePrecise(PLARGE_INTEGER SystemTime);
+ 
+ #define SVC_(name, argcount) (ULONG_PTR)Nt##name,
+ ULONG_PTR MainSSDT[] = {
+diff --git a/ntoskrnl/include/sysfuncs.h b/ntoskrnl/include/sysfuncs.h
+index d8aa77fa..3fd9bb41 100644
+--- a/ntoskrnl/include/sysfuncs.h
++++ b/ntoskrnl/include/sysfuncs.h
+@@ -304,4 +304,5 @@
+     SVC_(InitializeNlsFiles, 4)
+     SVC_(GetNlsSectionPtr, 5)
+     SVC_(OpenKeyEx, 4)
++    SVC_(QuerySystemTimePrecise, 1)
+ #endif
+diff --git a/ntoskrnl/ke/time.c b/ntoskrnl/ke/time.c
+index f741c759..27788eb6 100644
+--- a/ntoskrnl/ke/time.c
++++ b/ntoskrnl/ke/time.c
+@@ -18,6 +18,70 @@ LONG KiTickOffset;
+ ULONG KeTimeAdjustment;
+ BOOLEAN KiTimeAdjustmentEnabled = FALSE;
+ 
++/* AMD64: correlate wall time with the calibrated HAL performance counter.
++ * Only the system clock interrupt publishes the anchor. Readers run at
++ * PASSIVE_LEVEL; the sequence also protects against reads on another CPU.
++ * The shared coarse clock remains authoritative for clock adjustments.
++ */
++#ifdef _M_AMD64
++static volatile LONG KiPreciseTimeSequence;
++static volatile LONGLONG KiPreciseTimeAnchor;
++static volatile LONGLONG KiPreciseCounterAnchor;
++static volatile ULONG KiPreciseTickAdjustment;
++
++VOID
++NTAPI
++KiQuerySystemTimePrecise(OUT PLARGE_INTEGER SystemTime)
++{
++    LONG Sequence;
++    LONGLONG Anchor, Counter, Delta, Elapsed;
++    ULONG Adjustment, Increment;
++    LARGE_INTEGER Now, Frequency, Coarse;
++
++    for (;;)
++    {
++        Sequence = InterlockedCompareExchange(&KiPreciseTimeSequence, 0, 0);
++        if (Sequence & 1)
++        {
++            YieldProcessor();
++            continue;
++        }
++
++        Anchor = KiPreciseTimeAnchor;
++        Counter = KiPreciseCounterAnchor;
++        Adjustment = KiPreciseTickAdjustment;
++        Now = KeQueryPerformanceCounter(&Frequency);
++        KeQuerySystemTime(&Coarse);
++        if (InterlockedCompareExchange(&KiPreciseTimeSequence, 0, 0) == Sequence)
++            break;
++    }
++
++    /* Clock set, startup, or invalid/cross-CPU counter: use the actual
++     * coarse UTC value instead of extrapolating from a stale anchor. */
++    *SystemTime = Coarse;
++    if (Anchor != Coarse.QuadPart || Adjustment == 0 ||
++        Frequency.QuadPart <= 0 || Frequency.QuadPart > 922337203685LL ||
++        Now.QuadPart < Counter || Counter < 0)
++        return;
++
++    Delta = Now.QuadPart - Counter;
++    if (Delta > Frequency.QuadPart)
++        return;
++
++    Elapsed = Delta * 10000000LL / Frequency.QuadPart;
++    Increment = KeQueryTimeIncrement();
++    if (Increment == 0 || Elapsed > 10000000LL)
++        return;
++
++    /* Respect system time adjustment and do not advance beyond the next
++     * coarse tick, including when delivery of the timer interrupt is late. */
++    Elapsed = Elapsed * Adjustment / Increment;
++    if (Elapsed >= Adjustment)
++        Elapsed = Adjustment - 1;
++    SystemTime->QuadPart += Elapsed;
++}
++#endif
++
+ /* FUNCTIONS ******************************************************************/
+ 
+ FORCEINLINE
+@@ -95,7 +159,16 @@ KeUpdateSystemTime(IN PKTRAP_FRAME TrapFrame,
+         /* Update the system time */
+         CurrentTime.QuadPart = *(ULONGLONG*)&SharedUserData->SystemTime;
+         CurrentTime.QuadPart += KeTimeAdjustment;
++#ifdef _M_AMD64
++        InterlockedIncrement(&KiPreciseTimeSequence);
++        KiPreciseCounterAnchor = KeQueryPerformanceCounter(NULL).QuadPart;
++        KiPreciseTimeAnchor = CurrentTime.QuadPart;
++        KiPreciseTickAdjustment = KeTimeAdjustment;
++#endif
+         KiWriteSystemTime(&SharedUserData->SystemTime, CurrentTime);
++#ifdef _M_AMD64
++        InterlockedIncrement(&KiPreciseTimeSequence);
++#endif
+ 
+         /* Update the tick count */
+         CurrentTime.QuadPart = (*(ULONGLONG*)&KeTickCount) + 1;
+diff --git a/sdk/include/ndk/kefuncs.h b/sdk/include/ndk/kefuncs.h
+index 2ff9bb5c..57e0d041 100644
+--- a/sdk/include/ndk/kefuncs.h
++++ b/sdk/include/ndk/kefuncs.h
+@@ -576,6 +576,13 @@ NtQuerySystemTime(
+     _Out_ PLARGE_INTEGER CurrentTime
+ );
+ 
++NTSYSCALLAPI
++NTSTATUS
++NTAPI
++NtQuerySystemTimePrecise(
++    _Out_ PLARGE_INTEGER CurrentTime
++);
++
+ NTSYSCALLAPI
+ NTSTATUS
+ NTAPI
