@@ -1,0 +1,71 @@
+PHOENIX PHASE 3F (process 64-bit)
+SetDefaultDllDirectories exported                           PASS
+Add/RemoveDllDirectory exported                             PASS
+SetDllDirectoryW and native LdrLoadDll available            PASS
+Fixture executable started from absolute FAT path           PASS
+Set distinct current directory                              PASS
+Set controlled PATH                                         PASS
+Legacy search loads CWD fixture before opt-in               PASS
+Legacy search loads PATH fixture before opt-in              PASS
+CWD fixture unloaded before restricted tests                PASS
+PATH fixture unloaded before restricted tests               PASS
+Reject zero process policy flags                            PASS
+Reject dependency-only process flag                         PASS
+Reject unknown process flag                                 PASS
+Enable user-directory-only policy with no directories       PASS
+  Rejected load LastError=126
+Empty restricted search cannot load CWD fixture             PASS
+  Rejected load LastError=126
+Empty restricted search cannot load PATH fixture            PASS
+  Rejected load LastError=126
+Empty explicit datafile search cannot use CWD               PASS
+  Native load status=c0000135
+Native default load observes empty restricted policy        PASS
+Reject relative AddDllDirectory                             PASS
+Reject invalid/null directory cookie                        PASS
+  Rejected load LastError=87
+Reject DLL_LOAD_DIR with bare filename                      PASS
+  Rejected load LastError=87
+Reject altered-search with modern flags                     PASS
+Add absolute user directory                                 PASS
+Default USER_DIRS finds user fixture                        PASS
+  Rejected load LastError=126
+Explicit APP_DIR excludes USER_DIRS                         PASS
+  Rejected load LastError=126
+Explicit SYSTEM32 excludes CWD/PATH fixture                 PASS
+  Rejected load LastError=126
+Restricted LoadLibraryA obeys policy                        PASS
+Restricted datafile resolves in user directory              PASS
+Set process DEFAULT_DIRS policy                             PASS
+App directory takes precedence over user/CWD/PATH           PASS
+Explicit USER_DIRS overrides default precedence             PASS
+  Rejected load LastError=126
+Default policy still excludes CWD                           PASS
+  Rejected load LastError=126
+Default policy still excludes PATH                          PASS
+  Native load status=c0000135
+Native default loader excludes PATH                         PASS
+Ordinary dependent DLL loaded from user directory           PASS
+Static forwarded import resolves permitted target           PASS
+Load forwarder-only library                                 PASS
+Dynamic forwarder cannot load CWD-only target               PASS
+Absolute DLL_LOAD_DIR allows local dependency               PASS
+Explicit DLL_LOAD_DIR flows through static forwarder        PASS
+Remove user directory                                       PASS
+Removed cookie cannot be reused                             PASS
+  Rejected load LastError=126
+Removed directory no longer contributes to search           PASS
+SetDllDirectory participates in modern USER_DIRS            PASS
+SetDllDirectory fixture selected                            PASS
+Clear SetDllDirectory                                       PASS
+  Rejected load LastError=126
+Clearing SetDllDirectory removes user token                 PASS
+Add second directory produces fresh cookie                  PASS
+Remove second directory                                     PASS
+Reject zero reset after policy enabled                      PASS
+  Rejected load LastError=126
+Failed reset does not restore legacy search                 PASS
+Create concurrent add/remove and load threads               PASS
+Concurrent search snapshots finish without wrong marker     PASS
+SUMMARY pass=53 fail=0 skip=0
+COMPLETE
