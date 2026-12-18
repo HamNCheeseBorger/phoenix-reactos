@@ -22,7 +22,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 
 ## Phase 3 native AMD64 behavior tests
 
-| Source | Guest report | Expected checks at the 3J checkpoint |
+| Source | Guest report | Expected checks at the 3K checkpoint |
 |---|---|---:|
 | [phase3a-regression.c](phase3a-regression.c) | PHX3A.TXT | 24 |
 | [phase3b-regression.c](phase3b-regression.c) | PHX3B.TXT | 26 |
@@ -34,6 +34,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 | [phase3h-regression.c](phase3h-regression.c) | PHX3H.TXT | 89 |
 | [phase3i-regression.c](phase3i-regression.c) | PHX3I.TXT | 40 |
 | [phase3j-regression.c](phase3j-regression.c) | PHX3J.TXT | 46 |
+| [phase3k-regression.c](phase3k-regression.c) | PHX3K.TXT | 49 |
 
 The later suites are separate native PE32+ programs. Compile older suites using the project-local `x86_64-w64-mingw32-gcc -O2 -Wall -static` convention and put them on a freshly created FAT12 test floppy. For example, from the harness root:
 
@@ -106,3 +107,12 @@ Run `bash tests/fixtures/phase3j/build.sh`. Explicitly rebuild kernel32 and ntos
     cmd /k a:\phx3j.exe a:\phx3j.txt
 
 Wait for COMPLETE and the command prompt; quit or eject before extracting PHX3J.TXT. Native AMD64 test covers captured simple reason, independent objects, typed and restricted handles, reference counts, concurrency and process-exit cleanup. The private Phoenix query info levels are not the Windows native ABI; no hardware suspend/resume, monitor power-off or policy inhibition is exercised. [46 new](results/phase3j-regression.txt), [393 earlier](results/phase3j-earlier-regression.txt), [NX rerun](results/phase3j-nx-rerun.txt), [export comparison](results/phase3j-export-comparison.txt), [phase report](../docs/phase3j.md).
+
+
+## Phase 3K: native mapped-data section-cache prefetch
+
+Run `bash tests/fixtures/phase3k/build.sh` to generate a fresh deterministic FAT12 fixture with 192 KiB of file data. Explicitly rebuild ntoskrnl, ntdll and kernel32 before staging the uniquely named LiveCD. Boot an isolated diskless, network-disabled guest with the floppy and run:
+
+    cmd /k a:\phx3k.exe a:\phx3k.txt
+
+Wait for the command prompt and stop/eject before extracting PHX3K.TXT. The new fixture exercises cold file-backed cache fill, warm repeats, nonzero view offsets, cross-process access, negative validation and working-set noninsertion. Extract bounded PHX prefetch serial lines to independently observe actual cached section pages before and after the call. No physical speedup, image/private/pagefile prefetch, SMP or all Windows behavior is claimed. [49 new](results/phase3k-regression.txt), [kernel cache evidence](results/phase3k-section-cache-evidence.txt), [439 earlier](results/phase3k-earlier-regression.txt), [NX rerun](results/phase3k-nx-rerun.txt), [export comparison](results/phase3k-export-comparison.txt), [phase report](../docs/phase3k.md).

@@ -1,0 +1,404 @@
+diff --git a/dll/ntdll/def/ntdll.spec b/dll/ntdll/def/ntdll.spec
+index 5d074955..e504360e 100644
+--- a/dll/ntdll/def/ntdll.spec
++++ b/dll/ntdll/def/ntdll.spec
+@@ -1958,3 +1958,7 @@
+ @ stdcall -arch=x86_64 -version=0x600+ LdrPhoenixRemoveDllDirectory(ptr)
+ @ stdcall -arch=x86_64 -version=0x600+ LdrPhoenixGetDllPath(wstr long ptr)
+ @ stdcall -arch=x86_64 -version=0x600+ LdrPhoenixLoadDll(wstr ptr ptr ptr)
++
++; Phoenix private native file-backed section prefetch transport.
++@ stdcall -arch=x86_64 -version=0x600+ NtPhoenixPrefetchVirtualMemory(ptr ptr ptr long)
++@ stdcall -arch=x86_64 -version=0x600+ ZwPhoenixPrefetchVirtualMemory(ptr ptr ptr long)
+diff --git a/dll/win32/kernel32/client/virtmem.c b/dll/win32/kernel32/client/virtmem.c
+index e318e013..18a40363 100644
+--- a/dll/win32/kernel32/client/virtmem.c
++++ b/dll/win32/kernel32/client/virtmem.c
+@@ -430,3 +430,23 @@ DiscardVirtualMemory(IN PVOID VirtualAddress, IN SIZE_T Size)
+ }
+ 
+ /* EOF */
++
++#ifdef _M_AMD64
++/* Independent native transport; range entries have the Win32 ABI layout. */
++NTSYSCALLAPI NTSTATUS NTAPI
++NtPhoenixPrefetchVirtualMemory(HANDLE ProcessHandle, ULONG_PTR Count,
++                              PVOID Ranges, ULONG Flags);
++
++BOOL WINAPI
++PrefetchVirtualMemory(HANDLE ProcessHandle, ULONG_PTR Count,
++                      PVOID Ranges, ULONG Flags)
++{
++    NTSTATUS Status = NtPhoenixPrefetchVirtualMemory(ProcessHandle, Count, Ranges, Flags);
++    if (!NT_SUCCESS(Status))
++    {
++        BaseSetLastNTError(Status);
++        return FALSE;
++    }
++    return TRUE;
++}
++#endif
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index 158d1d17..4fadf33b 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -1390,3 +1390,6 @@
+ @ stdcall -arch=x86_64 -version=0x600+ PowerCreateRequest(ptr)
+ @ stdcall -arch=x86_64 -version=0x600+ PowerSetRequest(ptr long)
+ @ stdcall -arch=x86_64 -version=0x600+ PowerClearRequest(ptr long)
++
++; Phoenix AMD64 bounded file-backed section cache prefetch.
++@ stdcall -arch=x86_64 -version=0x600+ PrefetchVirtualMemory(ptr ptr ptr long)
+diff --git a/ntoskrnl/include/internal/napi.h b/ntoskrnl/include/internal/napi.h
+index c917087c..392a55a5 100644
+--- a/ntoskrnl/include/internal/napi.h
++++ b/ntoskrnl/include/internal/napi.h
+@@ -10,6 +10,8 @@ NTSTATUS NTAPI NtOpenKeyEx(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess,
+                            POBJECT_ATTRIBUTES ObjectAttributes, ULONG OpenOptions);
+ NTSTATUS NTAPI NtQuerySystemTimePrecise(PLARGE_INTEGER SystemTime);
+ NTSTATUS NTAPI NtDiscardVirtualMemory(PVOID BaseAddress, SIZE_T Size);
++NTSTATUS NTAPI NtPhoenixPrefetchVirtualMemory(HANDLE ProcessHandle, ULONG_PTR Count,
++                                               PVOID Ranges, ULONG Flags);
+ 
+ #define SVC_(name, argcount) (ULONG_PTR)Nt##name,
+ ULONG_PTR MainSSDT[] = {
+diff --git a/ntoskrnl/include/sysfuncs.h b/ntoskrnl/include/sysfuncs.h
+index 0ece5b80..f0bc4555 100644
+--- a/ntoskrnl/include/sysfuncs.h
++++ b/ntoskrnl/include/sysfuncs.h
+@@ -306,4 +306,5 @@
+     SVC_(OpenKeyEx, 4)
+     SVC_(QuerySystemTimePrecise, 1)
+     SVC_(DiscardVirtualMemory, 2)
++    SVC_(PhoenixPrefetchVirtualMemory, 4)
+ #endif
+diff --git a/ntoskrnl/mm/section.c b/ntoskrnl/mm/section.c
+index d429b6ac..78c988e6 100644
+--- a/ntoskrnl/mm/section.c
++++ b/ntoskrnl/mm/section.c
+@@ -1196,7 +1196,8 @@ MmMakeSegmentResident(
+     _In_ LONGLONG Offset,
+     _In_ ULONG Length,
+     _In_opt_ PLARGE_INTEGER ValidDataLength,
+-    _In_ BOOLEAN SetDirty)
++    _In_ BOOLEAN SetDirty,
++    _In_ BOOLEAN ExactRange)
+ {
+     /* Let's use a 64K granularity. */
+     LONGLONG RangeStart, RangeEnd;
+@@ -1211,7 +1212,7 @@ MmMakeSegmentResident(
+ 
+     /* If the file is not random access and we are not the page out thread
+      * read a 64K Chunk. */
+-    if (((ULONG_PTR)IoGetTopLevelIrp() != FSRTL_MOD_WRITE_TOP_LEVEL_IRP)
++    if (!ExactRange && ((ULONG_PTR)IoGetTopLevelIrp() != FSRTL_MOD_WRITE_TOP_LEVEL_IRP)
+         && !FlagOn(FileObject->Flags, FO_RANDOM_ACCESS))
+     {
+         RangeStart = Offset - (Offset % _64K);
+@@ -1803,7 +1804,7 @@ MmNotPresentFaultSectionView(PMMSUPPORT AddressSpace,
+ 
+         PFSRTL_COMMON_FCB_HEADER FcbHeader = Segment->FileObject->FsContext;
+ 
+-        Status = MmMakeSegmentResident(Segment, Offset.QuadPart, PAGE_SIZE, &FcbHeader->ValidDataLength, FALSE);
++        Status = MmMakeSegmentResident(Segment, Offset.QuadPart, PAGE_SIZE, &FcbHeader->ValidDataLength, FALSE, FALSE);
+ 
+         FsRtlReleaseFile(Segment->FileObject);
+ 
+@@ -5050,7 +5051,7 @@ MmMakeDataSectionResident(
+     /* There must be a segment for this call */
+     ASSERT(Segment);
+ 
+-    NTSTATUS Status = MmMakeSegmentResident(Segment, Offset, Length, ValidDataLength, FALSE);
++    NTSTATUS Status = MmMakeSegmentResident(Segment, Offset, Length, ValidDataLength, FALSE, FALSE);
+ 
+     MmDereferenceSegment(Segment);
+ 
+@@ -5487,3 +5488,288 @@ MmExtendSection(
+ }
+ 
+ /* EOF */
++
++/*
++ * Phoenix native AMD64 file-backed virtual-memory prefetch.
++ * Capture ranges and hold segment references under the target address-space
++ * lock. Release the address-space lock before taking filesystem locks or
++ * issuing paging I/O. No user VA is read, mapped, or faulted by this service.
++ * The normal section page table owns the prefetched pages (share count zero
++ * until a fault maps them); normal trimming can reclaim them.
++ */
++#ifdef _M_AMD64
++#define PHX_PREFETCH_MAX_RANGES 64
++#define PHX_PREFETCH_MAX_BYTES (8 * 1024 * 1024)
++#define PHX_PREFETCH_TAG 'fPxP'
++
++typedef struct _PHX_PREFETCH_RANGE
++{
++    PVOID Address;
++    SIZE_T Length;
++} PHX_PREFETCH_RANGE;
++
++typedef struct _PHX_PREFETCH_PLAN
++{
++    PMM_SECTION_SEGMENT Segment;
++    LONGLONG Offset;
++    ULONG Length;
++} PHX_PREFETCH_PLAN;
++
++static LONG PhxPrefetchActive;
++static LONG PhxPrefetchLogBudget;
++
++static BOOLEAN
++MiPhxPrefetchReadable(ULONG Protect)
++{
++    switch (Protect)
++    {
++        case PAGE_READONLY:
++        case PAGE_READWRITE:
++        case PAGE_WRITECOPY:
++        case PAGE_EXECUTE_READ:
++        case PAGE_EXECUTE_READWRITE:
++        case PAGE_EXECUTE_WRITECOPY:
++            return TRUE;
++        default:
++            return FALSE;
++    }
++}
++
++/* Observe the actual section entries, not target working set/PTE state.
++ * The caller holds the file lock to prevent VDL/truncation changes. */
++static ULONG
++MiPhxCountCached(PMM_SECTION_SEGMENT Segment, LONGLONG Offset, ULONG Length)
++{
++    LARGE_INTEGER Position;
++    ULONG Count = 0;
++    LONGLONG End = Offset + Length;
++
++    MmLockSectionSegment(Segment);
++    for (Position.QuadPart = Offset; Position.QuadPart < End;
++         Position.QuadPart += PAGE_SIZE)
++    {
++        ULONG_PTR Entry = MmGetPageEntrySectionSegment(Segment, &Position);
++        if (Entry && !IS_SWAP_FROM_SSE(Entry))
++            ++Count;
++    }
++    MmUnlockSectionSegment(Segment);
++    return Count;
++}
++
++static NTSTATUS
++MiPhxPrefetchFileRange(PHX_PREFETCH_PLAN *Plan)
++{
++    PMM_SECTION_SEGMENT Segment = Plan->Segment;
++    PFILE_OBJECT FileObject = Segment->FileObject;
++    PFSRTL_COMMON_FCB_HEADER Header;
++    NTSTATUS Status;
++    ULONG Before, After;
++
++    /* Same file acquisition order as the normal section demand-read path.
++     * Do not use this path for physical, pagefile-backed or image sections. */
++    FsRtlAcquireFileExclusive(FileObject);
++    Header = FileObject->FsContext;
++    if (!Header ||
++        (FlagOn(FileObject->Flags, FO_DELETE_ON_CLOSE) &&
++         FlagOn(FileObject->Flags, FO_CLEANUP_COMPLETE)) ||
++        Plan->Offset < 0 ||
++        Plan->Offset > Header->ValidDataLength.QuadPart ||
++        Plan->Length > Header->ValidDataLength.QuadPart - Plan->Offset)
++    {
++        /* This first implementation requires fully initialized file pages:
++         * deliberately do not exercise the inherited partial-VDL read path. */
++        Status = STATUS_NOT_SUPPORTED;
++    }
++    else
++    {
++        Before = MiPhxCountCached(Segment, Plan->Offset, Plan->Length);
++        Status = MmMakeSegmentResident(Segment, Plan->Offset, Plan->Length,
++                                       &Header->ValidDataLength, FALSE, TRUE);
++        After = MiPhxCountCached(Segment, Plan->Offset, Plan->Length);
++        /* Bounded, non-identifying debug evidence for the offline regression. */
++        if (InterlockedIncrement(&PhxPrefetchLogBudget) <= 64)
++            DPRINT1("PHX prefetch: pages=%lu before=%lu after=%lu status=%08lx\n",
++                    Plan->Length / PAGE_SIZE, Before, After, Status);
++    }
++    FsRtlReleaseFile(FileObject);
++    return Status;
++}
++#endif /* _M_AMD64 */
++
++/* Private transport, not a claim of Windows NtSetInformationVirtualMemory
++ * ABI compatibility. Win32 export has the documented four-argument ABI. */
++NTSTATUS NTAPI
++NtPhoenixPrefetchVirtualMemory(HANDLE ProcessHandle, ULONG_PTR Count,
++                              PVOID Ranges, ULONG Flags)
++{
++#ifdef _M_AMD64
++    PHX_PREFETCH_RANGE *Capture = NULL;
++    PHX_PREFETCH_PLAN *Plans = NULL;
++    PEPROCESS Process;
++    KPROCESSOR_MODE Mode = KeGetPreviousMode();
++    NTSTATUS Status;
++    ULONG_PTR Index, Captured = 0;
++    SIZE_T Total = 0;
++
++    PAGED_CODE();
++    if (Flags || !Count || Count > PHX_PREFETCH_MAX_RANGES || !Ranges)
++        return STATUS_INVALID_PARAMETER;
++
++    Status = ObReferenceObjectByHandle(ProcessHandle, PROCESS_VM_READ,
++                                       PsProcessType, Mode, (PVOID*)&Process, NULL);
++    if (!NT_SUCCESS(Status))
++        return Status;
++
++    /* Bound total in-flight I/O without allocating unbounded request state. */
++    if (InterlockedIncrement(&PhxPrefetchActive) > 4)
++    {
++        Status = STATUS_INSUFFICIENT_RESOURCES;
++        goto Done;
++    }
++
++    Capture = ExAllocatePoolWithTag(NonPagedPool, Count * sizeof(*Capture),
++                                    PHX_PREFETCH_TAG);
++    Plans = ExAllocatePoolWithTag(NonPagedPool, Count * sizeof(*Plans),
++                                  PHX_PREFETCH_TAG);
++    if (!Capture || !Plans)
++    {
++        Status = STATUS_INSUFFICIENT_RESOURCES;
++        goto Done;
++    }
++    _SEH2_TRY
++    {
++        if (Mode != KernelMode)
++            ProbeForRead(Ranges, Count * sizeof(*Capture), sizeof(PVOID));
++        RtlCopyMemory(Capture, Ranges, Count * sizeof(*Capture));
++        Status = STATUS_SUCCESS;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        Status = _SEH2_GetExceptionCode();
++    }
++    _SEH2_END;
++    if (!NT_SUCCESS(Status))
++        goto Done;
++
++    /* Prevalidate input and normalized page count; subtraction prevents
++     * user VA wrap and checks every byte before rounding to full pages. */
++    for (Index = 0; Index < Count; ++Index)
++    {
++        ULONG_PTR Start = (ULONG_PTR)Capture[Index].Address;
++        ULONG_PTR Last;
++        SIZE_T Length = Capture[Index].Length;
++        if (!Length || Start < (ULONG_PTR)MM_LOWEST_USER_ADDRESS ||
++            Start > (ULONG_PTR)MM_HIGHEST_USER_ADDRESS ||
++            Length - 1 > (ULONG_PTR)MM_HIGHEST_USER_ADDRESS - Start)
++        {
++            Status = STATUS_INVALID_PARAMETER;
++            goto Done;
++        }
++        Last = Start + Length - 1;
++        Start = PAGE_ROUND_DOWN(Start);
++        Length = PAGE_ROUND_DOWN(Last) - Start + PAGE_SIZE;
++        if (Length > PHX_PREFETCH_MAX_BYTES - Total)
++        {
++            Status = STATUS_INVALID_PARAMETER;
++            goto Done;
++        }
++        Total += Length;
++        Capture[Index].Address = (PVOID)Start;
++        Capture[Index].Length = Length;
++    }
++
++    MmLockAddressSpace(&Process->Vm);
++    if (Process->VmDeleted)
++    {
++        Status = STATUS_PROCESS_IS_TERMINATING;
++        goto UnlockSpace;
++    }
++    for (Index = 0; Index < Count; ++Index)
++    {
++        ULONG_PTR Start = (ULONG_PTR)Capture[Index].Address;
++        ULONG_PTR End = Start + Capture[Index].Length;
++        ULONG_PTR Va;
++        PMEMORY_AREA Area = MmLocateMemoryAreaByAddress(&Process->Vm, (PVOID)Start);
++        PMM_SECTION_SEGMENT Segment;
++        LONGLONG Offset;
++
++        if (!Area || Area->Type != MEMORY_AREA_SECTION_VIEW ||
++            Area->DeleteInProgress || End > MA_GetEndingAddress(Area) ||
++            Area->VadNode.u.VadFlags.VadType == VadImageMap)
++        {
++            Status = STATUS_NOT_SUPPORTED;
++            goto UnlockSpace;
++        }
++        Segment = Area->SectionData.Segment;
++        if (!Segment || !FlagOn(*Segment->Flags, MM_DATAFILE_SEGMENT) ||
++            FlagOn(*Segment->Flags, MM_PHYSICALMEMORY_SEGMENT) ||
++            !Segment->FileObject)
++        {
++            Status = STATUS_NOT_SUPPORTED;
++            goto UnlockSpace;
++        }
++
++        /* Check every protection region without touching target memory. */
++        for (Va = Start; Va < End;)
++        {
++            PVOID RegionBase;
++            PMM_REGION Region = MmFindRegion((PVOID)MA_GetStartingAddress(Area),
++                                             &Area->SectionData.RegionListHead,
++                                             (PVOID)Va, &RegionBase);
++            if (!Region || !MiPhxPrefetchReadable(Region->Protect))
++            {
++                Status = STATUS_ACCESS_VIOLATION;
++                goto UnlockSpace;
++            }
++            Va = (ULONG_PTR)RegionBase + Region->Length;
++        }
++
++        Status = RtlLongLongAdd(Area->SectionData.ViewOffset,
++                                Start - MA_GetStartingAddress(Area), &Offset);
++        if (!NT_SUCCESS(Status) || Offset < 0 ||
++            (Offset & (PAGE_SIZE - 1)) ||
++            Offset > MAXLONGLONG - (LONGLONG)Capture[Index].Length)
++        {
++            Status = STATUS_INVALID_PARAMETER;
++            goto UnlockSpace;
++        }
++
++        /* The existing mapped view keeps the segment live under this lock.
++         * Each captured plan now has its own reference, even if another
++         * thread unmaps the view or the process exits during paging I/O. */
++        InterlockedIncrement64(Segment->ReferenceCount);
++        Plans[Index].Segment = Segment;
++        Plans[Index].Offset = Offset;
++        Plans[Index].Length = (ULONG)Capture[Index].Length;
++        ++Captured;
++    }
++    Status = STATUS_SUCCESS;
++
++UnlockSpace:
++    MmUnlockAddressSpace(&Process->Vm);
++    if (!NT_SUCCESS(Status))
++        goto Done;
++
++    /* Advisory operation: already resident pages are not read again;
++     * later I/O failure may leave earlier ranges cached. */
++    for (Index = 0; Index < Count; ++Index)
++    {
++        Status = MiPhxPrefetchFileRange(&Plans[Index]);
++        if (!NT_SUCCESS(Status))
++            break;
++    }
++
++Done:
++    for (Index = 0; Index < Captured; ++Index)
++        MmDereferenceSegment(Plans[Index].Segment);
++    if (Plans)
++        ExFreePoolWithTag(Plans, PHX_PREFETCH_TAG);
++    if (Capture)
++        ExFreePoolWithTag(Capture, PHX_PREFETCH_TAG);
++    InterlockedDecrement(&PhxPrefetchActive);
++    ObDereferenceObject(Process);
++    return Status;
++#else
++    return STATUS_NOT_SUPPORTED;
++#endif
++}

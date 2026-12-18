@@ -1,0 +1,52 @@
+Phoenix ReactOS Phase 3K native AMD64 file-backed prefetch
+PASS Win32 native transport and working-set exports
+PASS deterministic data file opened
+PASS read-only data section created
+PASS two independent file-offset views mapped
+PASS cold first and second views not in working set
+PASS zero count rejected
+PASS nonzero flags rejected
+PASS null array rejected
+PASS excessive count rejected
+PASS invalid process handle rejected
+PASS wrong object type rejected
+PASS query-only handle created
+PASS query-only process handle denied
+PASS read-only process handle created
+PASS unreadable descriptor array rejected
+PASS descriptor boundary guard setup
+PASS partially inaccessible array rejected
+PASS zero length rejected
+PASS low address rejected
+PASS kernel address rejected
+PASS overflow rejected
+PASS excessive total bytes rejected
+PASS cross-view range rejected
+PASS private demand-zero region explicitly unsupported
+PASS unsupported private page not touched
+PASS pagefile-backed mapping explicitly unsupported
+PASS mapped no-access protection applied
+PASS inaccessible mapped range rejected
+PASS restore mapped protection
+PASS mixed valid/unsupported batch rejected before I/O
+PASS discontiguous section prefetch with VM_READ
+PASS prefetch does not map first range into working set
+PASS prefetch does not map second range into working set
+PASS neighbor page remains unmapped
+PASS repeat native prefetch succeeds for warm pages
+PASS repeat native prefetch still leaves target VA unmapped
+PASS first prefetched range contains correct file bytes
+PASS second nonzero file-offset range has correct bytes
+PASS ordinary read now maps pages
+PASS file data unaffected by prefetch
+PASS remote mapping child launched
+PASS child mapped independent file-offset view
+PASS child range initially unmapped
+PASS foreign process prefetch via VM_READ
+PASS foreign target VA stays unmapped
+PASS child reads matching byte and exits
+PASS unmap first view
+PASS unmap second view
+PASS released view no longer accepted
+SUMMARY pass=49 fail=0 skip=0
+COMPLETE
