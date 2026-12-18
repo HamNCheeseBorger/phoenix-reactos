@@ -1,0 +1,343 @@
+diff --git a/dll/ntdll/def/ntdll.spec b/dll/ntdll/def/ntdll.spec
+index e504360e..26d8fe49 100644
+--- a/dll/ntdll/def/ntdll.spec
++++ b/dll/ntdll/def/ntdll.spec
+@@ -1962,3 +1962,8 @@
+ ; Phoenix private native file-backed section prefetch transport.
+ @ stdcall -arch=x86_64 -version=0x600+ NtPhoenixPrefetchVirtualMemory(ptr ptr ptr long)
+ @ stdcall -arch=x86_64 -version=0x600+ ZwPhoenixPrefetchVirtualMemory(ptr ptr ptr long)
++
++
++; Phoenix private native mitigation policy transport.
++@ stdcall -arch=x86_64 -version=0x600+ NtPhoenixProcessMitigation(ptr long ptr long long)
++@ stdcall -arch=x86_64 -version=0x600+ ZwPhoenixProcessMitigation(ptr long ptr long long)
+diff --git a/dll/win32/kernel32/client/dep.c b/dll/win32/kernel32/client/dep.c
+index 00217cd6..1f66cdc3 100644
+--- a/dll/win32/kernel32/client/dep.c
++++ b/dll/win32/kernel32/client/dep.c
+@@ -10,6 +10,7 @@
+ /* INCLUDES *******************************************************************/
+ 
+ #include <k32.h>
++#include <reactos/phoenix_mitigation.h>
+ 
+ /* PUBLIC FUNCTIONS ***********************************************************/
+ 
+@@ -93,3 +94,48 @@ SetProcessDEPPolicy(
+ 
+     return TRUE;
+ }
++
++
++#ifdef _M_AMD64
++NTSTATUS NTAPI
++NtPhoenixProcessMitigation(HANDLE ProcessHandle, ULONG Policy,
++                           PVOID Buffer, ULONG Length, ULONG Set);
++
++/* The public API uses SIZE_T lengths; reject truncation into the private ABI. */
++BOOL WINAPI
++GetProcessMitigationPolicy(HANDLE ProcessHandle, ULONG Policy, PVOID Buffer,
++                           SIZE_T Length)
++{
++    NTSTATUS Status;
++    if (Length > MAXULONG)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    Status = NtPhoenixProcessMitigation(ProcessHandle, Policy, Buffer, (ULONG)Length, 0);
++    if (!NT_SUCCESS(Status))
++    {
++        BaseSetLastNTError(Status);
++        return FALSE;
++    }
++    return TRUE;
++}
++
++BOOL WINAPI
++SetProcessMitigationPolicy(ULONG Policy, PVOID Buffer, SIZE_T Length)
++{
++    NTSTATUS Status;
++    if (Length > MAXULONG)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    Status = NtPhoenixProcessMitigation(NtCurrentProcess(), Policy, Buffer, (ULONG)Length, 1);
++    if (!NT_SUCCESS(Status))
++    {
++        BaseSetLastNTError(Status);
++        return FALSE;
++    }
++    return TRUE;
++}
++#endif
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index 4fadf33b..63ed59cd 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -1393,3 +1393,8 @@
+ 
+ ; Phoenix AMD64 bounded file-backed section cache prefetch.
+ @ stdcall -arch=x86_64 -version=0x600+ PrefetchVirtualMemory(ptr ptr ptr long)
++
++
++; Phoenix AMD64 enforced DEP query and Win32k dispatch restriction.
++@ stdcall -arch=x86_64 -version=0x600+ GetProcessMitigationPolicy(ptr long ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ SetProcessMitigationPolicy(long ptr ptr)
+diff --git a/ntoskrnl/include/internal/napi.h b/ntoskrnl/include/internal/napi.h
+index 392a55a5..4350920c 100644
+--- a/ntoskrnl/include/internal/napi.h
++++ b/ntoskrnl/include/internal/napi.h
+@@ -13,6 +13,9 @@ NTSTATUS NTAPI NtDiscardVirtualMemory(PVOID BaseAddress, SIZE_T Size);
+ NTSTATUS NTAPI NtPhoenixPrefetchVirtualMemory(HANDLE ProcessHandle, ULONG_PTR Count,
+                                                PVOID Ranges, ULONG Flags);
+ 
++NTSTATUS NTAPI NtPhoenixProcessMitigation(HANDLE ProcessHandle, ULONG Policy,
++                                           PVOID Buffer, ULONG Length, ULONG Set);
++
+ #define SVC_(name, argcount) (ULONG_PTR)Nt##name,
+ ULONG_PTR MainSSDT[] = {
+ #include "sysfuncs.h"
+diff --git a/ntoskrnl/include/sysfuncs.h b/ntoskrnl/include/sysfuncs.h
+index f0bc4555..fa9be60b 100644
+--- a/ntoskrnl/include/sysfuncs.h
++++ b/ntoskrnl/include/sysfuncs.h
+@@ -307,4 +307,5 @@
+     SVC_(QuerySystemTimePrecise, 1)
+     SVC_(DiscardVirtualMemory, 2)
+     SVC_(PhoenixPrefetchVirtualMemory, 4)
++    SVC_(PhoenixProcessMitigation, 5)
+ #endif
+diff --git a/ntoskrnl/ke/amd64/traphandler.c b/ntoskrnl/ke/amd64/traphandler.c
+index ef2cb4d7..8e18a761 100644
+--- a/ntoskrnl/ke/amd64/traphandler.c
++++ b/ntoskrnl/ke/amd64/traphandler.c
+@@ -8,6 +8,7 @@
+ /* INCLUDES ******************************************************************/
+ 
+ #include <ntoskrnl.h>
++#include <reactos/phoenix_mitigation.h>
+ 
+ #define NDEBUG
+ #include <debug.h>
+@@ -133,6 +134,15 @@ NtSyscallFailure(void)
+     return (NTSTATUS)KeGetCurrentThread()->TrapFrame->Rax;
+ }
+ 
++/* Use a dedicated status-returning target for the policy rejection.
++ * The AMD64 compiler can eliminate writes to the computed stack-frame
++ * Rax when returning a function pointer (observed in disassembly). */
++static NTSTATUS
++KiPhoenixWin32kDenied(VOID)
++{
++    return STATUS_ACCESS_DENIED;
++}
++
+ PVOID
+ KiSystemCallHandler(
+     VOID)
+@@ -182,6 +192,13 @@ KiSystemCallHandler(
+     {
+         ULONG GdiBatchCount;
+ 
++        /* Reject user Win32k dispatch before GDI batching or GUI conversion.
++         * Once set, no later native syscall dispatch can enter this table. */
++        if (PHX_WIN32K_DISABLED(PsGetCurrentProcess()))
++        {
++            return (PVOID)KiPhoenixWin32kDenied;
++        }
++
+         /* Read the GDI batch count from the TEB */
+         _SEH2_TRY
+         {
+diff --git a/ntoskrnl/ke/amd64/usercall.c b/ntoskrnl/ke/amd64/usercall.c
+index 6c747e04..142909e6 100644
+--- a/ntoskrnl/ke/amd64/usercall.c
++++ b/ntoskrnl/ke/amd64/usercall.c
+@@ -8,6 +8,7 @@
+ /* INCLUDES ******************************************************************/
+ 
+ #include <ntoskrnl.h>
++#include <reactos/phoenix_mitigation.h>
+ #define NDEBUG
+ #include <debug.h>
+ 
+@@ -315,7 +316,9 @@ KeUserModeCallback(
+     _SEH2_END;
+ 
+     /* Check if we have GDI Batch operations */
+-    if (GdiBatchCount)
++    /* A user-mode callback may have enabled lockdown while in progress.
++     * Do not dispatch a newly submitted GDI batch on its return. */
++    if (GdiBatchCount && !PHX_WIN32K_DISABLED(PsGetCurrentProcess()))
+     {
+         *UserStackPointer -= 256;
+         KeGdiFlushUserBatch();
+diff --git a/ntoskrnl/ps/query.c b/ntoskrnl/ps/query.c
+index a520b4b9..4c1ac92e 100644
+--- a/ntoskrnl/ps/query.c
++++ b/ntoskrnl/ps/query.c
+@@ -11,6 +11,7 @@
+ /* INCLUDES ******************************************************************/
+ 
+ #include <ntoskrnl.h>
++#include <reactos/phoenix_mitigation.h>
+ #define NDEBUG
+ #include <debug.h>
+ 
+@@ -3735,3 +3736,121 @@ NtQueryInformationThread(
+ }
+ 
+ /* EOF */
++
++
++#ifdef _M_AMD64
++/* Use inline fixed-width probes/copies: the out-of-line ProbeForWrite
++ * can escape caller SEH on this AMD64 GCC build (see 3G priority path). */
++static NTSTATUS
++PspPhoenixWriteMitigation(PULONG Buffer, ULONG Flags, ULONG Length,
++                          KPROCESSOR_MODE Mode)
++{
++    _SEH2_TRY
++    {
++        if (Mode != KernelMode)
++        {
++            ProbeForWriteUlong(Buffer);
++            if (Length == sizeof(PHX_DEP_POLICY))
++                ProbeForWriteUlong(Buffer + 1);
++        }
++        Buffer[0] = Flags;
++        if (Length == sizeof(PHX_DEP_POLICY))
++            Buffer[1] = 1; /* BOOLEAN Permanent plus three zero padding bytes */
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return STATUS_ACCESS_VIOLATION);
++    }
++    _SEH2_END;
++    return STATUS_SUCCESS;
++}
++#endif
++
++/* Phoenix: only expose policies enforced by this native AMD64 kernel.
++ * Private syscall; the public API wrappers use the Win32 buffer ABI. */
++NTSTATUS
++NTAPI
++NtPhoenixProcessMitigation(HANDLE ProcessHandle, ULONG Policy,
++                           PVOID Buffer, ULONG Length, ULONG Set)
++{
++#ifdef _M_AMD64
++    KPROCESSOR_MODE Mode = KeGetPreviousMode();
++    PEPROCESS Process;
++    NTSTATUS Status;
++    ULONG Flags = 0;
++    ULONG Expected;
++
++    PAGED_CODE();
++    if (Set > 1 || !Buffer)
++        return STATUS_INVALID_PARAMETER;
++    switch (Policy)
++    {
++        case PHX_MITIGATION_DEP: Expected = sizeof(PHX_DEP_POLICY); break;
++        case PHX_MITIGATION_WIN32K: Expected = sizeof(Flags); break;
++        default: return STATUS_NOT_SUPPORTED;
++    }
++    if (Length != Expected)
++        return STATUS_INFO_LENGTH_MISMATCH;
++    if (Mode != KernelMode)
++    {
++        /* Avoid raising an out-of-line alignment or range exception. */
++        if ((ULONG_PTR)Buffer < (ULONG_PTR)MM_LOWEST_USER_ADDRESS ||
++            (ULONG_PTR)Buffer > (ULONG_PTR)MmUserProbeAddress - Expected)
++            return STATUS_ACCESS_VIOLATION;
++        if ((ULONG_PTR)Buffer & (sizeof(ULONG) - 1))
++            return STATUS_DATATYPE_MISALIGNMENT;
++    }
++
++    if (Set)
++    {
++        /* Native callers cannot set a policy on a foreign process. */
++        if (ProcessHandle != NtCurrentProcess())
++            return STATUS_ACCESS_DENIED;
++        /* The AMD64 boot requires NX and enables EFER.NXE. No opt-out. */
++        if (Policy == PHX_MITIGATION_DEP)
++            return STATUS_NOT_SUPPORTED;
++
++        Status = PspPhoenixReadPriority(Buffer, &Flags, Mode);
++        if (!NT_SUCCESS(Status))
++            return Status;
++
++        /* Audit/reserved bits are not implemented. Never acknowledge them. */
++        if (Flags & ~PHX_WIN32K_DISABLE)
++            return STATUS_NOT_SUPPORTED;
++        Process = PsGetCurrentProcess();
++        if (Flags == PHX_WIN32K_DISABLE)
++        {
++            InterlockedOr(PHX_WIN32K_STATE(Process), PHX_WIN32K_DISABLE);
++            return STATUS_SUCCESS;
++        }
++        /* A zero request cannot undo a set restriction. */
++        return PHX_WIN32K_DISABLED(Process) ? STATUS_ACCESS_DENIED : STATUS_SUCCESS;
++    }
++
++    Status = ObReferenceObjectByHandle(ProcessHandle, PROCESS_QUERY_INFORMATION,
++                                       PsProcessType, Mode, (PVOID*)&Process, NULL);
++    if (!NT_SUCCESS(Status))
++        return Status;
++
++    if (Policy == PHX_MITIGATION_DEP)
++    {
++        /* Boot insists on NX and page protection is enforced in the AMD64
++         * page-table paths, independently of legacy ProcessExecuteFlags. */
++        if (!(KeFeatureBits & KF_NX_BIT) || !(__readmsr(MSR_EFER) & MSR_NXE))
++        {
++            ObDereferenceObject(Process);
++            return STATUS_NOT_SUPPORTED;
++        }
++        Flags = PHX_DEP_ENABLE | PHX_DEP_NO_ATL_THUNK;
++    }
++    else
++    {
++        Flags = PHX_WIN32K_DISABLED(Process) ? PHX_WIN32K_DISABLE : 0;
++    }
++    ObDereferenceObject(Process);
++
++    return PspPhoenixWriteMitigation(Buffer, Flags, Expected, Mode);
++#else
++    return STATUS_NOT_SUPPORTED;
++#endif
++}
+diff --git a/sdk/include/reactos/phoenix_mitigation.h b/sdk/include/reactos/phoenix_mitigation.h
+new file mode 100644
+index 00000000..61a9e812
+--- /dev/null
++++ b/sdk/include/reactos/phoenix_mitigation.h
+@@ -0,0 +1,27 @@
++/*
++ * PROJECT: Phoenix ReactOS
++ * LICENSE: GPL-2.0-or-later
++ * PURPOSE: Private native mitigation transport (not a Windows NT info class).
++ */
++#pragma once
++
++#define PHX_MITIGATION_DEP 0
++#define PHX_MITIGATION_WIN32K 4
++#define PHX_WIN32K_DISABLE 1
++#define PHX_DEP_ENABLE 1
++#define PHX_DEP_NO_ATL_THUNK 2
++
++typedef struct _PHX_DEP_POLICY
++{
++    ULONG Flags;
++    BOOLEAN Permanent;
++    UCHAR Reserved[3];
++} PHX_DEP_POLICY;
++
++#ifdef _M_AMD64
++/* EPROCESS.Spares[0] is zeroed during process creation and otherwise unused
++ * on AMD64. Keep the bit in the process object; no global/PID lifetime state. */
++#define PHX_WIN32K_STATE(Process) ((volatile LONG *)&(Process)->Spares[0])
++#define PHX_WIN32K_DISABLED(Process) \
++    (InterlockedCompareExchange(PHX_WIN32K_STATE(Process), 0, 0) & PHX_WIN32K_DISABLE)
++#endif

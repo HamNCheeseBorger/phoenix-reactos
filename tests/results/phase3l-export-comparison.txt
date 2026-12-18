@@ -1,0 +1,3 @@
+kernel32 1295 -> 1297 named ordinals; 0 changed; added: {'GetProcessMitigationPolicy': 1296, 'SetProcessMitigationPolicy': 1297}
+ntdll 1828 -> 1830 named ordinals; 0 changed; added: {'NtPhoenixProcessMitigation': 1829, 'ZwPhoenixProcessMitigation': 1830}
+PASS: all old named export ordinals preserved; private NT6 syscall appended.

@@ -2,11 +2,11 @@
 
 An experimental, independently maintained Windows-compatible operating-system development lab based on upstream [ReactOS](https://github.com/reactos/reactos). The goal is a minimal native x64 OS with a classic desktop and readable, community-maintainable source, not a modified proprietary Windows installation.
 
-**Latest verified checkpoint: Phase 3K — December 18, 2026.**
+**Latest verified checkpoint: Phase 3L — December 18, 2026.**
 
 - Native AMD64 candidate booted in an isolated QEMU/KVM VM.
-- 488/488 targeted Phase 3 behavior checks passed (49 new and 439 reruns), plus five separate NX diagnostic matches.
-- Static direct unresolved Brave normal DLL/function pairs: 33 initially, 3 at 3K. This is export inventory progress, not application readiness.
+- 545/545 targeted Phase 3 behavior checks passed (57 new and 488 reruns), plus five separate NX diagnostic matches.
+- Static direct unresolved Brave normal DLL/function pairs: 33 initially, 1 at 3L. This is export inventory progress, not application readiness.
 - UEFI desktop reached in a separate virtual hardware experiment; NVMe, xHCI and SMP remain blockers. No physical deployment or browser launch verified.
 
 ## Start here
@@ -34,10 +34,11 @@ An experimental, independently maintained Windows-compatible operating-system de
 | [3I](docs/phase3i.md) | Extended Winsock resolver, deadline and cancellation lifecycle | 40 |
 | [3J](docs/phase3j.md) | Kernel-owned power request objects, counted state and cleanup | 46 |
 | [3K](docs/phase3k.md) | Real bounded mapped-data section-cache prefetch | 49 |
+| [3L](docs/phase3l.md) | Enforced native AMD64 DEP query and irreversible Win32k syscall restriction | 57 |
 
 ## Architecture and build
 
-This GitHub repository contains the harness, ordered patches, source-level tests and documentation, not a full ReactOS fork. Source is intentionally kept as a separate checkout. The upstream revision is `f931465ce595b06cf24fc3134450cabfffc6bfc9`. Replay of patches 0001–0012 was verified against the exact Phase 3K source tree using `tools/verify-patch-replay.sh`. See the handoff for reconstruction from this pin.
+This GitHub repository contains the harness, ordered patches, source-level tests and documentation, not a full ReactOS fork. Source is intentionally kept as a separate checkout. The upstream revision is `f931465ce595b06cf24fc3134450cabfffc6bfc9`. Replay of patches 0001–0013 was verified against the exact Phase 3L source tree using `tools/verify-patch-replay.sh`. See the handoff for reconstruction from this pin.
 
 The initial Linux Mint AMD64 build used a project-local Ubuntu 24.04 toolchain, CMake/Ninja, MinGW-w64 GCC 13 and QEMU/KVM. The experimental `DLL_EXPORT_VERSION=0x600` setting resolves a link-time dependency in the distribution's MinGW runtime; it does not make the kernel equivalent to Windows Vista or later.
 

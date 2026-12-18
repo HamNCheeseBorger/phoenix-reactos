@@ -1,0 +1,9 @@
+PHOENIX PHASE 3G NX DIAGNOSTIC ONLY
+GetSystemDEPPolicy=2
+rx           exit=0x0000002a expected=0x0000002a MATCH
+rw           exit=0x000000e0 expected=0x000000e0 MATCH
+toggle       exit=0x000000e0 expected=0x000000e0 MATCH
+file         exit=0x000000e0 expected=0x000000e0 MATCH
+image        exit=0x000000e0 expected=0x000000e0 MATCH
+DIAGNOSTIC match=5 mismatch=0
+COMPLETE

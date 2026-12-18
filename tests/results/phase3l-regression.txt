@@ -1,0 +1,60 @@
+PASS native x64 build
+PASS all public/native exports and raw Win32k stub resolve
+PASS hardware NX is enabled
+PASS DEP query accurately reports enabled permanent
+PASS DEP output padding initialized
+PASS DEP disabling is explicitly refused
+PASS immutable DEP setting not falsely accepted
+PASS DEP remains enabled
+PASS initial Win32k restriction inactive
+PASS raw GUI syscall succeeds in unrestricted parent
+PASS zero setting is a benign no-op before lock
+PASS native query agrees with public API
+PASS unsupported ASLR query leaves buffer untouched
+PASS unsupported dynamic code set refused
+PASS unsupported CFG query refused
+PASS unsupported policy mask refused
+PASS audit flag refused
+PASS reserved flag refused
+PASS invalid set selector refused
+PASS short native query buffer refused
+PASS long native setter buffer refused
+PASS public SIZE_T overflow refused
+PASS null query buffer refused
+PASS invalid user output address refused
+PASS invalid user input address refused
+PASS read-only query output refused
+PASS aligned inaccessible query and set refused
+PASS DEP output crossing inaccessible boundary refused without partial result
+PASS validation did not change restriction
+PASS invalid handle refused
+PASS non-process handle refused
+PASS limited process handle created
+PASS query access enforced
+PASS query-only process handle created
+PASS query-only handle can read DEP
+PASS isolated restriction child launched
+PASS child published results while alive
+PASS child starts unrestricted
+PASS child raw native GUI call works before restriction
+PASS child sets irreversible restriction
+PASS child reads actual enabled policy
+PASS child direct Win32k syscall denied
+PASS child native non-GUI clock still works
+PASS setting enabled state again succeeds
+PASS public attempt to clear denied
+PASS native attempt to clear denied
+PASS child state remains enabled
+PASS child raw GUI call still denied
+PASS new thread shares enforcement
+PASS audit bit refused even after lockdown
+PASS unsupported request preserves state
+RAW blocked dispatch values: c0000022 c0000022 new-thread=c0000022
+PASS remote query reads actual child policy
+PASS remote DEP query accurate
+PASS native remote mutation refused
+PASS parent remains unrestricted
+PASS parent raw GUI call still succeeds
+PASS restricted child exits normally
+SUMMARY pass=57 fail=0 skip=0
+COMPLETE

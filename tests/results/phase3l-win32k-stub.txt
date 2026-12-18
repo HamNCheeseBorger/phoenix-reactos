@@ -1,0 +1,10 @@
+00000003bfbd1040 <NtUserGetThreadState>:
+   3bfbd1040:	b8 00 10 00 00       	mov    $0x1000,%eax
+   3bfbd1045:	49 89 ca             	mov    %rcx,%r10
+   3bfbd1048:	0f 05                	syscall
+   3bfbd104a:	c3                   	ret
+
+Kernel rejection target:
+000000000056e195 <KiPhoenixWin32kDenied>:
+  56e195:	b8 22 00 00 c0       	mov    $0xc0000022,%eax
+  56e19a:	c3                   	ret
