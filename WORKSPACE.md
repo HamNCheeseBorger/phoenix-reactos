@@ -16,3 +16,17 @@ Repository note: setup.sh reconstructs the package extraction procedure; its cle
 - SHA-256: `957d7db7c991848c3b53af5607e9ef13865a9802908c04bc41e4d7eb3d82294c`.
 - Started isolated QEMU/KVM VM on a new QCOW2 disk, networking disabled. QMP reports running; serial output confirms NT kernel initialization including memory management, HAL and driver shim initialization. Some driver initialization warnings observed.
 - Installation, graphical desktop, networking, application compatibility, and hardware compatibility remain unverified.
+
+## Verified later checkpoints
+The phase-specific reports are authoritative for implementation and exact test evidence. This summary updates the old Phase 1-only status without rewriting the original historical notes.
+
+- Phase 1: AMD64 installation reached desktop; recovery snapshot `phase1-installed` was preserved. [Phase 2 probe](docs/phase2.md).
+- Phase 2B: `1a446be35b53f989a38c6cb5cee0a1e71532c6d4`. 15/15 targeted API checks passed. [Details](docs/phase2b.md).
+- Phase 3A: `99eb3604d63e60c7ebf974016d9b557011fa8927`. 24/24; baseline Brave distinct direct missing pairs 33 -> 22. [Details](docs/phase3a.md).
+- Phase 3B: `acdf3b845979997d84efd96be1ce064b3fa20c90`. 26/26 new plus 24 earlier; 22 -> 18. [Details](docs/phase3b.md).
+- Phase 3C: `c0040f4af41d7676562cc887d6569e8bfb2ebf5e`. 38/38 new plus 50 earlier; 18 -> 16. [Details](docs/phase3c.md).
+- Phase 3D: `efebf1c1303e810d64b4a46aa6898df880acdb93`. 15/15 new plus 88 earlier; 16 -> 15. [Details](docs/phase3d.md).
+- Phase 3E: `bf763cb6b56a3fba109200dd9eaeab4ca1136763`. 40/40 new plus 103 earlier; 15 -> 14. Isolated OVMF/Q35 desktop reached, xHCI/NVMe failed, one visible CPU. [Details](docs/phase3e.md).
+- Phase 3F: `7f5f54a10e0ee7fc3678204ec6d07839d10cba88`. 53/53 new plus 143 earlier = 196/196; 14 -> 13. Native restricted loader policy with dependency and forwarder coverage. Original baseline checksum and installed snapshot verified. [Details](docs/phase3f.md).
+
+No Brave launch, physical hardware deployment, robust SMP, or general security assurance established. See [handoff](docs/HANDOFF.md) for source reconstruction and the next gate; the IDs above are local ReactOS source commits, not harness repository commit IDs.
