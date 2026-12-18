@@ -1,28 +1,48 @@
 # Phoenix ReactOS
 
-An experimental, independently maintained Windows-compatible operating-system development lab based on upstream [ReactOS](https://github.com/reactos/reactos).
+An experimental, independently maintained Windows-compatible operating-system development lab based on upstream [ReactOS](https://github.com/reactos/reactos). The goal is a minimal native x64 OS with a classic desktop and readable, community-maintainable source, not a modified proprietary Windows installation.
 
-## Goals
+**Latest verified checkpoint: Phase 3F — December 17, 2026.**
 
-- AMD64 first, a lightweight classic desktop, and control over the OS source.
-- Reproducible development and isolated VM testing before any real hardware deployment.
-- Investigate modern Win32 API, graphics, storage, networking and application compatibility incrementally.
-- Long-term application targets include a modern browser and selected games, not promises of present support.
+- Native AMD64 candidate booted in an isolated QEMU/KVM VM.
+- 196/196 targeted Phase 3 behavior checks passed (53 new and 143 reruns).
+- Static direct unresolved Brave normal DLL/function pairs: 33 initially, 13 at 3F. This is export inventory progress, not application readiness.
+- UEFI desktop reached in a separate virtual hardware experiment; NVMe, xHCI and SMP remain blockers. No physical deployment or browser launch verified.
 
-## Phase 1: baseline
+## Start here
 
-Upstream revision: `f931465ce595b06cf24fc3134450cabfffc6bfc9`. The source is intentionally kept as a separate checkout. The initial Linux Mint AMD64 build uses a project-local Ubuntu 24.04 toolchain, CMake/Ninja, MinGW-w64 GCC 13 and QEMU/KVM. An experimental `DLL_EXPORT_VERSION=0x600` setting resolves a link-time dependency in the distribution's MinGW runtime; this does **not** make the kernel equivalent to Windows Vista or later.
+- [Contributor and agent handoff](docs/HANDOFF.md): pinned upstream commit, ordered patches, reproduction steps, current checkpoint and next work.
+- [AGENTS.md](AGENTS.md): required guardrails and definition of done.
+- [WORKSPACE.md](WORKSPACE.md): development history.
+- [Test guide](tests/README.md): offline fixtures and extracting guest results.
+- [Hardware target](docs/hardware-dell-precision-7730.md): future Precision 7730, not yet supported.
 
-See [WORKSPACE.md](WORKSPACE.md) for the baseline history and [AGENTS.md](AGENTS.md) for development guardrails. Run each command from a clean checkout on a compatible Linux host:
+## Progress
 
-```bash
-bash setup.sh
-bash build.sh
-bash launch.sh
-```
+| Phase | Change | New passing checks |
+|---|---|---:|
+| [1](WORKSPACE.md) | Pristine AMD64 ReactOS build and baseline VM | — |
+| [2](docs/phase2.md) / [2B](docs/phase2b.md) | Offline probe, processor/thread architecture APIs | 15 (2B) |
+| [3A](docs/phase3a.md) | PSAPI, stack, SRW, locale | 24 |
+| [3B](docs/phase3b.md) | Firmware and topology | 26 |
+| [3C](docs/phase3c.md) | Native registry and working set | 38 |
+| [3D](docs/phase3d.md) | Precise UTC clock | 15 |
+| [3E](docs/phase3e.md) | Discard private memory, virtual hardware gate | 40 |
+| [3F](docs/phase3f.md) | Restricted DLL search and dependency/forwarder loading | 53 |
+| 3G | Thread/process information and mitigation investigation | Not yet verified |
 
-The VM is isolated from networking and uses a dedicated virtual disk. Do not run this experimental OS on production hardware. Build success, boot success, application compatibility and hardware compatibility are separate milestones.
+## Architecture and build
+
+This GitHub repository contains the harness, ordered patches, source-level tests and documentation, not a full ReactOS fork. Source is intentionally kept as a separate checkout. The upstream revision is `f931465ce595b06cf24fc3134450cabfffc6bfc9`. See the handoff for reconstruction from this pin.
+
+The initial Linux Mint AMD64 build used a project-local Ubuntu 24.04 toolchain, CMake/Ninja, MinGW-w64 GCC 13 and QEMU/KVM. The experimental `DLL_EXPORT_VERSION=0x600` setting resolves a link-time dependency in the distribution's MinGW runtime; it does not make the kernel equivalent to Windows Vista or later.
+
+In a **new clean development directory**, first run `bash setup.sh` and `bash build.sh` for the baseline; follow the ordered patch and separate-candidate instructions in the handoff. Fresh-host end-to-end setup is not yet verified. `launch.sh` is a baseline VM launcher with network disabled, not a physical installer; use disposable diskless LiveCD guests for experimental regressions. Preserve known-good artifacts and recovery snapshots.
+
+## Compatibility goals
+
+Prioritize real native AMD64 API behavior, graphics, storage and networking incrementally. Long-term application targets include a modern browser and selected games. [Brave audit](docs/brave-x64.md) records the reference release and audit methodology. No claims of browser compatibility, browser security, modern GPU drivers, physical hardware readiness, or a stable daily-driver OS.
 
 ## Source and licensing
 
-This repository tracks the development harness, notes and future reviewable patches. ReactOS and its constituent code retain their upstream licensing; do not redistribute proprietary Windows binaries, use leaked source or assume that one project's license covers all upstream components. No ISO images, virtual disks, toolchain binaries or personal data belong in this repository.
+ReactOS and its constituent code retain their upstream licensing; use appropriate licensing and public specifications, do not redistribute proprietary Windows binaries, use leaked source or assume that one project's license covers all upstream components. No ISO images, virtual disks, toolchain binaries or personal data belong in this repository. Contributions should include focused patches, comments explaining why non-obvious implementation decisions are necessary, reproducible tests and honest limitations.
