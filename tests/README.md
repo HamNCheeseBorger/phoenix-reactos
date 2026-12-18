@@ -22,7 +22,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 
 ## Phase 3 native AMD64 behavior tests
 
-| Source | Guest report | Expected checks at the 3G checkpoint |
+| Source | Guest report | Expected checks at the 3H checkpoint |
 |---|---|---:|
 | [phase3a-regression.c](phase3a-regression.c) | PHX3A.TXT | 24 |
 | [phase3b-regression.c](phase3b-regression.c) | PHX3B.TXT | 26 |
@@ -31,6 +31,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 | [phase3e-regression.c](phase3e-regression.c) | PHX3E.TXT | 40 |
 | [phase3f-regression.c](phase3f-regression.c) | PHX3F.TXT | 53 |
 | [phase3g-regression.c](phase3g-regression.c) | PHX3G.TXT | 68 |
+| [phase3h-regression.c](phase3h-regression.c) | PHX3H.TXT | 89 |
 
 The later suites are separate native PE32+ programs. Compile older suites using the project-local `x86_64-w64-mingw32-gcc -O2 -Wall -static` convention and put them on a freshly created FAT12 test floppy. For example, from the harness root:
 
@@ -74,3 +75,13 @@ a:\phxnx.exe a:\phxnx.txt
 ```
 
 Run the NX diagnostic only after the core test completes; it executes sacrificial child processes and is not part of the regression count. Wait for COMPLETE and eject / quit before extracting both reports. Preserve capped `PHX page-priority:` lines from the serial log to verify actual allocation ordering. See [3G report](../docs/phase3g.md) for expected outcomes, scope and initial failures. [All 3A–3F reruns](results/phase3g-earlier-regression.txt), [3G](results/phase3g-regression.txt), [NX](results/phase3g-nx-probe.txt).
+
+## Phase 3H: package identity and deployment query behavior
+
+Run `bash tests/fixtures/phase3h/build.sh` from the harness root. The script compiles the native AMD64 test and creates a fresh FAT12 image. Boot the candidate ISO in a disposable isolated guest with this image as drive A, then run:
+
+```text
+cmd /k a:\phx3h.exe a:\phx3h.txt
+```
+
+Wait for SUMMARY and COMPLETE, eject/stop and use mcopy to extract PHX3H.TXT. Test grammar, exact byte/character sizing, buffer canaries, current unpackaged process, empty enumeration, missing package path and page-boundary/inaccessible input. Results: [89 new](results/phase3h-regression.txt), [264 prior reruns](results/phase3h-earlier-regression.txt), [NX rerun](results/phase3h-nx-rerun.txt), [export comparison](results/phase3h-export-comparison.txt). No AppX package installation or real-browser use is tested. [Phase report](../docs/phase3h.md).

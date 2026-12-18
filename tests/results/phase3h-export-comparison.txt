@@ -1,0 +1,5 @@
+kernel32 named exports 1283 -> 1291
+Existing names with changed or missing ordinal: []
+New named exports: ['GetCurrentPackageFamilyName', 'GetCurrentPackageFullName', 'GetCurrentPackagePath', 'GetPackagePathByFullName', 'GetPackagesByPackageFamily', 'PackageFamilyNameFromFullName', 'PackageIdFromFullName', 'PackageNameAndPublisherIdFromFamilyName']
+Phase 3G normal directly unresolved present-DLL references: 14 unique pairs: 10
+Phase 3H normal directly unresolved present-DLL references: 12 unique pairs: 8

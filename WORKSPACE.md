@@ -31,4 +31,6 @@ The phase-specific reports are authoritative for implementation and exact test e
 
 - Phase 3G: `4bf1465b36bdae29e937ed4d9abc1ad0bd5c50d5`. 68/68 new plus 196 earlier = 264/264; 13 -> 10 distinct direct normal missing Brave pairs. Real legacy page-priority ordering; separate NX test 5/5; no fake mitigation exports. Patch replay matches exact tree `31fbea52f92f26544392fd30e92af2a8a5588969`. [Details](docs/phase3g.md).
 
+- Phase 3H: `b43c1069c3fec19988e57fc7cfd58a34e87c9f62`. 89/89 new plus 264 earlier = 353/353; separate NX rerun 5/5. Static Brave mandatory direct pairs 10 -> 8. Real package identity parsing and classic desktop empty namespace queries, not AppX deployment. All nine patches replay to tree `58933df7a7b399de49bea024141a744523d22cc9`. [Details](docs/phase3h.md).
+
 No Brave launch, physical hardware deployment, robust SMP, or general security assurance established. See [handoff](docs/HANDOFF.md) for source reconstruction and the next gate; the IDs above are local ReactOS source commits, not harness repository commit IDs.

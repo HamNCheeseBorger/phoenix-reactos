@@ -1,0 +1,92 @@
+PHOENIX PHASE 3H AppModel (64-bit)
+PackageIdFromFullName export                                      PASS
+PackageFamilyNameFromFullName export                              PASS
+PackageNameAndPublisherIdFromFamilyName export                    PASS
+GetPackagesByPackageFamily export                                 PASS
+GetPackagePathByFullName export                                   PASS
+GetCurrentPackageFullName export                                  PASS
+GetCurrentPackageFamilyName export                                PASS
+GetCurrentPackagePath export                                      PASS
+Basic identity sizing is exact bytes                              PASS
+LONG-returning sizing preserves LastError                         PASS
+Short ID buffer rejected with required byte count                 PASS
+Short ID leaves buffer untouched                                  PASS
+Parse fills ABI-sized PACKAGE_ID                                  PASS
+Basic identity architecture and version                           PASS
+Basic identity reserved and publisher certificate fields empty    PASS
+All returned strings live inside caller buffer                    PASS
+Name resource and publisher ID match                              PASS
+ID exact output does not touch following canary                   PASS
+Nonzero buffer capacity without buffer rejected                   PASS
+Unknown parse flags rejected                                      PASS
+Missing size pointer rejected                                     PASS
+Null name rejected                                                PASS
+Full identity cannot authenticate an undeployed package           PASS
+x86 syntax recognized                                             PASS
+arm syntax recognized                                             PASS
+arm64 syntax recognized                                           PASS
+neutral/bundle syntax recognized                                  PASS
+x86a64 syntax recognized without advertising execution            PASS
+Ordinal case-insensitive architecture and publisher ID            PASS
+Maximum version accepted; empty resource is a NUL string          PASS
+Name too short                                                    PASS
+Illegal slash in name                                             PASS
+Illegal space in name                                             PASS
+Reserved device name                                              PASS
+Reserved device prefix                                            PASS
+Trailing dot                                                      PASS
+Reserved punycode prefix                                          PASS
+Reserved punycode segment                                         PASS
+Version overflow                                                  PASS
+Missing version field                                             PASS
+Extra version field                                               PASS
+Nondecimal version                                                PASS
+Negative version                                                  PASS
+Empty version field                                               PASS
+Unknown architecture                                              PASS
+Malformed resource                                                PASS
+Short publisher                                                   PASS
+Forbidden publisher character                                     PASS
+Extra field                                                       PASS
+Unicode outside grammar                                           PASS
+Missing separators                                                PASS
+Family sizing uses characters including NUL                       PASS
+Short family output untouched                                     PASS
+Full name converts to correct family                              PASS
+Overlapping input and output supported by captured name           PASS
+Family split reports both required lengths                        PASS
+Short one of two outputs writes neither string                    PASS
+Split returns independent exact name and publisher ID             PASS
+Malformed family rejected                                         PASS
+Null family rejected                                              PASS
+Family missing length rejected                                    PASS
+Maximum 127-character full name and 64-character family           PASS
+Maximum package ID fits and parses                                PASS
+Valid uninstalled family enumeration succeeds empty               PASS
+Successful empty query preserves LastError                        PASS
+Empty catalog ignores surplus result buffers                      PASS
+Enumeration rejects missing names buffer with capacity            PASS
+Invalid family not confused with empty result                     PASS
+Enumeration requires count and length pointers                    PASS
+Valid undeployed path query returns not found                     PASS
+Undeployed path query leaves output untouched                     PASS
+Malformed full name path query fails validation                   PASS
+Path requires length                                              PASS
+Current query 0 reports no package with no buffer                 PASS
+Current query 0 preserves output and length                       PASS
+Current query 0 rejects null length                               PASS
+Current query 1 reports no package with no buffer                 PASS
+Current query 1 preserves output and length                       PASS
+Current query 1 rejects null length                               PASS
+Current query 2 reports no package with no buffer                 PASS
+Current query 2 preserves output and length                       PASS
+Current query 2 rejects null length                               PASS
+Allocated two-page boundary fixture                               PASS
+Inaccessible following page                                       PASS
+Maximum identity at page boundary never overreads                 PASS
+Unterminated overlong identity rejected without overread          PASS
+Inaccessible input rejected by protected capture                  PASS
+Inaccessible output rejected by protected copy                    PASS
+Inaccessible length pointer rejected by protected query           PASS
+SUMMARY pass=89 fail=0 skip=0
+COMPLETE

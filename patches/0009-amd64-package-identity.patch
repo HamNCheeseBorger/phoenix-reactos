@@ -1,0 +1,484 @@
+diff --git a/dll/win32/kernel32/CMakeLists.txt b/dll/win32/kernel32/CMakeLists.txt
+index a7e58b12..58d5e531 100644
+--- a/dll/win32/kernel32/CMakeLists.txt
++++ b/dll/win32/kernel32/CMakeLists.txt
+@@ -16,6 +16,7 @@ add_dependencies(kernel32_shared psdk)
+ list(APPEND SOURCE
+     client/actctx.c
+     client/appcache.c
++    client/appmodel.c
+     client/atom.c
+     client/atomansi.c
+     client/compname.c
+diff --git a/dll/win32/kernel32/client/appmodel.c b/dll/win32/kernel32/client/appmodel.c
+new file mode 100644
+index 00000000..bfb3c1ac
+--- /dev/null
++++ b/dll/win32/kernel32/client/appmodel.c
+@@ -0,0 +1,418 @@
++/*
++ * PROJECT:     ReactOS system libraries
++ * LICENSE:     GPL-2.0-or-later (see COPYING in the top level directory)
++ * PURPOSE:     Desktop AppModel identity parsing and empty deployment namespace
++ *
++ * Phoenix AMD64: no AppX deployment service or package identity is attached
++ * to processes. Keep the syntax-only and installed-package queries separate.
++ * Parsing a name must never confer package identity, trust, or installation.
++ */
++
++#include <k32.h>
++#include <appmodel.h>
++
++#ifdef _M_AMD64
++
++typedef struct _BASE_PACKAGE_PARTS
++{
++    WCHAR Text[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
++    PWSTR Name, Resource, Publisher;
++    USHORT Version[4];
++    UINT32 Architecture;
++} BASE_PACKAGE_PARTS;
++
++/* Ordinal ASCII comparison, independent of the caller's locale. */
++static WCHAR
++BasepFoldPackageChar(WCHAR Ch)
++{
++    return (Ch >= L'A' && Ch <= L'Z') ? Ch + (L'a' - L'A') : Ch;
++}
++
++static BOOL
++BasepPackagePrefix(PCWSTR Text, PCWSTR Prefix)
++{
++    while (*Prefix)
++    {
++        if (!*Text || BasepFoldPackageChar(*Text++) != *Prefix++)
++            return FALSE;
++    }
++    return TRUE;
++}
++
++static BOOL
++BasepPackageEqual(PCWSTR Text, PCWSTR Word)
++{
++    return BasepPackagePrefix(Text, Word) && wcslen(Text) == wcslen(Word);
++}
++
++static BOOL
++BasepValidPackageString(PCWSTR Text, UINT32 Minimum, UINT32 Maximum)
++{
++    UINT32 i, Length = (UINT32)wcslen(Text);
++    static const PCWSTR Reserved[] = { L"con", L"prn", L"aux", L"nul" };
++
++    if (Length < Minimum || Length > Maximum) return FALSE;
++    if (!Length) return TRUE;
++    if (Text[Length - 1] == L'.' || BasepPackagePrefix(Text, L"xn--")) return FALSE;
++    for (i = 0; i < Length; ++i)
++    {
++        WCHAR c = BasepFoldPackageChar(Text[i]);
++        if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') ||
++              c == L'.' || c == L'-')) return FALSE;
++        if (c == L'.' && BasepPackagePrefix(Text + i + 1, L"xn--")) return FALSE;
++    }
++    for (i = 0; i < ARRAYSIZE(Reserved); ++i)
++        if (BasepPackagePrefix(Text, Reserved[i]) && (!Text[3] || Text[3] == L'.'))
++            return FALSE;
++    if (Length >= 4 &&
++        (BasepPackagePrefix(Text, L"com") || BasepPackagePrefix(Text, L"lpt")) &&
++        Text[3] >= L'1' && Text[3] <= L'9' && (!Text[4] || Text[4] == L'.'))
++        return FALSE;
++    return TRUE;
++}
++
++static BOOL
++BasepValidPublisherId(PCWSTR Text)
++{
++    UINT32 i;
++    if (wcslen(Text) != PACKAGE_PUBLISHERID_MAX_LENGTH) return FALSE;
++    for (i = 0; i < PACKAGE_PUBLISHERID_MAX_LENGTH; ++i)
++    {
++        WCHAR c = BasepFoldPackageChar(Text[i]);
++        if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'z')))
++            return FALSE;
++        if (c == L'i' || c == L'l' || c == L'o' || c == L'u') return FALSE;
++    }
++    return TRUE;
++}
++
++/* Capture caller text once, bounded by the public identity size limits.
++ * Subsequently parse only the private copy, including when input/output alias. */
++static LONG
++BasepCapturePackageText(PCWSTR Input, PWSTR Copy, UINT32 Maximum)
++{
++    UINT32 i;
++    if (!Input) return ERROR_INVALID_PARAMETER;
++    _SEH2_TRY
++    {
++        for (i = 0; i <= Maximum; ++i)
++        {
++            Copy[i] = Input[i];
++            if (!Copy[i]) _SEH2_YIELD(return ERROR_SUCCESS);
++        }
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return ERROR_NOACCESS);
++    }
++    _SEH2_END;
++    return ERROR_INVALID_PARAMETER;
++}
++
++static BOOL
++BasepParseVersion(PCWSTR Text, USHORT Version[4])
++{
++    UINT32 i;
++    for (i = 0; i < 4; ++i)
++    {
++        UINT32 Value = 0, Digits = 0;
++        while (*Text >= L'0' && *Text <= L'9')
++        {
++            if (++Digits > 5) return FALSE;
++            Value = Value * 10 + (*Text++ - L'0');
++            if (Value > 65535) return FALSE;
++        }
++        if (!Digits) return FALSE;
++        Version[i] = (USHORT)Value;
++        if (i != 3)
++        {
++            if (*Text++ != L'.') return FALSE;
++        }
++        else if (*Text) return FALSE;
++    }
++    return TRUE;
++}
++
++static BOOL
++BasepPackageArchitecture(PCWSTR Text, UINT32 *Architecture)
++{
++    static const struct { PCWSTR Name; UINT32 Value; } Architectures[] =
++    {
++        { L"x86", PROCESSOR_ARCHITECTURE_INTEL },
++        { L"x64", PROCESSOR_ARCHITECTURE_AMD64 },
++        { L"arm", PROCESSOR_ARCHITECTURE_ARM },
++        { L"arm64", PROCESSOR_ARCHITECTURE_ARM64 },
++        { L"neutral", PROCESSOR_ARCHITECTURE_NEUTRAL },
++        { L"x86a64", 14 } /* PROCESSOR_ARCHITECTURE_X86_ON_ARM64 */
++    };
++    UINT32 i;
++    for (i = 0; i < ARRAYSIZE(Architectures); ++i)
++    {
++        if (BasepPackageEqual(Text, Architectures[i].Name))
++        {
++            *Architecture = Architectures[i].Value;
++            return TRUE;
++        }
++    }
++    return FALSE;
++}
++
++static LONG
++BasepParseFullName(PCWSTR FullName, BASE_PACKAGE_PARTS *Parts)
++{
++    PWSTR Fields[5], p;
++    UINT32 i;
++    LONG Result = BasepCapturePackageText(FullName, Parts->Text, PACKAGE_FULL_NAME_MAX_LENGTH);
++    if (Result != ERROR_SUCCESS) return Result;
++    Fields[0] = Parts->Text;
++    p = Parts->Text;
++    for (i = 1; i < ARRAYSIZE(Fields); ++i)
++    {
++        while (*p && *p != L'_') ++p;
++        if (!*p) return ERROR_INVALID_PARAMETER;
++        *p++ = 0;
++        Fields[i] = p;
++    }
++
++    if (!BasepValidPackageString(Fields[0], PACKAGE_NAME_MIN_LENGTH, PACKAGE_NAME_MAX_LENGTH) ||
++        !BasepParseVersion(Fields[1], Parts->Version) ||
++        !BasepPackageArchitecture(Fields[2], &Parts->Architecture) ||
++        !(BasepPackageEqual(Fields[3], L"~") ||
++          BasepValidPackageString(Fields[3], 0, PACKAGE_RESOURCEID_MAX_LENGTH)) ||
++        !BasepValidPublisherId(Fields[4]))
++        return ERROR_INVALID_PARAMETER;
++
++    Parts->Name = Fields[0];
++    Parts->Resource = Fields[3];
++    Parts->Publisher = Fields[4];
++    return ERROR_SUCCESS;
++}
++
++static LONG
++BasepParseFamilyName(PCWSTR FamilyName, PWSTR Text, PWSTR *Publisher)
++{
++    PWSTR p;
++    LONG Result = BasepCapturePackageText(FamilyName, Text, PACKAGE_FAMILY_NAME_MAX_LENGTH);
++    if (Result != ERROR_SUCCESS) return Result;
++    p = Text;
++    while (*p && *p != L'_') ++p;
++    if (!*p) return ERROR_INVALID_PARAMETER;
++    *p++ = 0;
++    if (!BasepValidPackageString(Text, PACKAGE_NAME_MIN_LENGTH, PACKAGE_NAME_MAX_LENGTH) ||
++        !BasepValidPublisherId(p)) return ERROR_INVALID_PARAMETER;
++    *Publisher = p;
++    return ERROR_SUCCESS;
++}
++
++/*
++ * Syntax-only conversion. PACKAGE_INFORMATION_FULL requires a deployed package
++ * and authenticated publisher; never invent that information from a publisher ID.
++ * Output data and pointers are wholly contained in the caller's byte buffer.
++ */
++LONG WINAPI
++PackageIdFromFullName(PCWSTR FullName, UINT32 Flags, UINT32 *Length, BYTE *Buffer)
++{
++    BASE_PACKAGE_PARTS Parts;
++    PACKAGE_ID Id;
++    UINT32 Need, Capacity, NameSize, ResourceSize, PublisherSize;
++    LONG Result;
++
++    if (!Length || (Flags != PACKAGE_INFORMATION_BASIC && Flags != PACKAGE_INFORMATION_FULL))
++        return ERROR_INVALID_PARAMETER;
++    Result = BasepParseFullName(FullName, &Parts);
++    if (Result != ERROR_SUCCESS) return Result;
++    NameSize = ((UINT32)wcslen(Parts.Name) + 1) * sizeof(WCHAR);
++    ResourceSize = ((UINT32)wcslen(Parts.Resource) + 1) * sizeof(WCHAR);
++    PublisherSize = (PACKAGE_PUBLISHERID_MAX_LENGTH + 1) * sizeof(WCHAR);
++    Need = sizeof(Id) + NameSize + ResourceSize + PublisherSize;
++
++    _SEH2_TRY
++    {
++        Capacity = *Length;
++        if (!Buffer && Capacity) _SEH2_YIELD(return ERROR_INVALID_PARAMETER);
++        if (Flags == PACKAGE_INFORMATION_FULL) _SEH2_YIELD(return ERROR_NOT_FOUND);
++        if (Capacity < Need)
++        {
++            *Length = Need;
++            _SEH2_YIELD(return ERROR_INSUFFICIENT_BUFFER);
++        }
++        if (!Buffer || ((ULONG_PTR)Buffer & (TYPE_ALIGNMENT(PACKAGE_ID) - 1)))
++            _SEH2_YIELD(return ERROR_INVALID_PARAMETER);
++        RtlZeroMemory(&Id, sizeof(Id));
++        Id.processorArchitecture = Parts.Architecture;
++        Id.version.Major = Parts.Version[0];
++        Id.version.Minor = Parts.Version[1];
++        Id.version.Build = Parts.Version[2];
++        Id.version.Revision = Parts.Version[3];
++        Id.name = (PWSTR)(Buffer + sizeof(Id));
++        Id.resourceId = (PWSTR)((BYTE *)Id.name + NameSize);
++        Id.publisherId = (PWSTR)((BYTE *)Id.resourceId + ResourceSize);
++        RtlCopyMemory(Id.name, Parts.Name, NameSize);
++        RtlCopyMemory(Id.resourceId, Parts.Resource, ResourceSize);
++        RtlCopyMemory(Id.publisherId, Parts.Publisher, PublisherSize);
++        RtlCopyMemory(Buffer, &Id, sizeof(Id));
++        *Length = Need;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return ERROR_NOACCESS);
++    }
++    _SEH2_END;
++    return ERROR_SUCCESS;
++}
++
++LONG WINAPI
++PackageFamilyNameFromFullName(PCWSTR FullName, UINT32 *Length, PWSTR FamilyName)
++{
++    BASE_PACKAGE_PARTS Parts;
++    UINT32 NameLen, Need, Capacity;
++    LONG Result;
++    if (!Length) return ERROR_INVALID_PARAMETER;
++    Result = BasepParseFullName(FullName, &Parts);
++    if (Result != ERROR_SUCCESS) return Result;
++    NameLen = (UINT32)wcslen(Parts.Name);
++    Need = NameLen + 1 + PACKAGE_PUBLISHERID_MAX_LENGTH + 1;
++    _SEH2_TRY
++    {
++        Capacity = *Length;
++        if (!FamilyName && Capacity) _SEH2_YIELD(return ERROR_INVALID_PARAMETER);
++        if (Capacity < Need)
++        {
++            *Length = Need;
++            _SEH2_YIELD(return ERROR_INSUFFICIENT_BUFFER);
++        }
++        RtlCopyMemory(FamilyName, Parts.Name, NameLen * sizeof(WCHAR));
++        FamilyName[NameLen] = L'_';
++        RtlCopyMemory(FamilyName + NameLen + 1, Parts.Publisher,
++                      (PACKAGE_PUBLISHERID_MAX_LENGTH + 1) * sizeof(WCHAR));
++        *Length = Need;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return ERROR_NOACCESS);
++    }
++    _SEH2_END;
++    return ERROR_SUCCESS;
++}
++
++LONG WINAPI
++PackageNameAndPublisherIdFromFamilyName(PCWSTR FamilyName, UINT32 *NameLength,
++                                        PWSTR Name, UINT32 *PublisherLength, PWSTR Publisher)
++{
++    WCHAR Text[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1];
++    PWSTR ParsedPublisher;
++    UINT32 NeedName, NeedPublisher = PACKAGE_PUBLISHERID_MAX_LENGTH + 1;
++    UINT32 NameCapacity, PublisherCapacity;
++    LONG Result;
++    if (!NameLength || !PublisherLength) return ERROR_INVALID_PARAMETER;
++    Result = BasepParseFamilyName(FamilyName, Text, &ParsedPublisher);
++    if (Result != ERROR_SUCCESS) return Result;
++    NeedName = (UINT32)wcslen(Text) + 1;
++    _SEH2_TRY
++    {
++        NameCapacity = *NameLength;
++        PublisherCapacity = *PublisherLength;
++        if ((!Name && NameCapacity) || (!Publisher && PublisherCapacity))
++            _SEH2_YIELD(return ERROR_INVALID_PARAMETER);
++        if (NameCapacity < NeedName || PublisherCapacity < NeedPublisher)
++        {
++            *NameLength = NeedName;
++            *PublisherLength = NeedPublisher;
++            _SEH2_YIELD(return ERROR_INSUFFICIENT_BUFFER);
++        }
++        RtlCopyMemory(Name, Text, NeedName * sizeof(WCHAR));
++        RtlCopyMemory(Publisher, ParsedPublisher, NeedPublisher * sizeof(WCHAR));
++        *NameLength = NeedName;
++        *PublisherLength = NeedPublisher;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return ERROR_NOACCESS);
++    }
++    _SEH2_END;
++    return ERROR_SUCCESS;
++}
++
++/*
++ * The current system has no package deployment catalog or packaged process
++ * model. These are the actual empty-namespace results, not install success.
++ * This must be replaced with a per-user deployment lookup if AppX is added.
++ */
++LONG WINAPI
++GetPackagesByPackageFamily(PCWSTR FamilyName, UINT32 *Count, PWSTR *FullNames,
++                            UINT32 *Length, PWSTR Buffer)
++{
++    WCHAR Text[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1];
++    PWSTR Publisher;
++    LONG Result;
++    if (!Count || !Length) return ERROR_INVALID_PARAMETER;
++    Result = BasepParseFamilyName(FamilyName, Text, &Publisher);
++    if (Result != ERROR_SUCCESS) return Result;
++    _SEH2_TRY
++    {
++        if ((!FullNames && *Count) || (!Buffer && *Length))
++            _SEH2_YIELD(return ERROR_INVALID_PARAMETER);
++        *Count = 0;
++        *Length = 0;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return ERROR_NOACCESS);
++    }
++    _SEH2_END;
++    return ERROR_SUCCESS;
++}
++
++LONG WINAPI
++GetPackagePathByFullName(PCWSTR FullName, UINT32 *Length, PWSTR Path)
++{
++    BASE_PACKAGE_PARTS Parts;
++    LONG Result;
++    if (!Length) return ERROR_INVALID_PARAMETER;
++    Result = BasepParseFullName(FullName, &Parts);
++    if (Result != ERROR_SUCCESS) return Result;
++    _SEH2_TRY
++    {
++        UINT32 Capacity = *(volatile UINT32 *)Length;
++        if (!Path && Capacity) _SEH2_YIELD(return ERROR_INVALID_PARAMETER);
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return ERROR_NOACCESS);
++    }
++    _SEH2_END;
++    return ERROR_NOT_FOUND;
++}
++
++static LONG
++BasepQueryUnpackagedProcess(UINT32 *Length, PVOID Buffer)
++{
++    if (!Length) return ERROR_INVALID_PARAMETER;
++    _SEH2_TRY
++    {
++        UINT32 Capacity = *(volatile UINT32 *)Length;
++        if (!Buffer && Capacity) _SEH2_YIELD(return ERROR_INVALID_PARAMETER);
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return ERROR_NOACCESS);
++    }
++    _SEH2_END;
++    return APPMODEL_ERROR_NO_PACKAGE;
++}
++
++LONG WINAPI GetCurrentPackageFullName(UINT32 *Length, PWSTR Name)
++{
++    return BasepQueryUnpackagedProcess(Length, Name);
++}
++
++LONG WINAPI GetCurrentPackageFamilyName(UINT32 *Length, PWSTR Name)
++{
++    return BasepQueryUnpackagedProcess(Length, Name);
++}
++
++LONG WINAPI GetCurrentPackagePath(UINT32 *Length, PWSTR Path)
++{
++    return BasepQueryUnpackagedProcess(Length, Path);
++}
++#endif /* _M_AMD64 */
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index 8fb4f27f..1bf70b20 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -1375,3 +1375,13 @@
+ @ stdcall -arch=x86_64 -version=0x600+ GetThreadInformation(ptr long ptr long)
+ @ stdcall -arch=x86_64 -version=0x600+ SetProcessInformation(ptr long ptr long)
+ @ stdcall -arch=x86_64 -version=0x600+ GetProcessInformation(ptr long ptr long)
++
++; Phoenix AMD64 package identity grammar and unpackaged desktop namespace.
++@ stdcall -arch=x86_64 -version=0x600+ PackageIdFromFullName(wstr long ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ PackageFamilyNameFromFullName(wstr ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ PackageNameAndPublisherIdFromFamilyName(wstr ptr ptr ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ GetPackagesByPackageFamily(wstr ptr ptr ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ GetPackagePathByFullName(wstr ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ GetCurrentPackageFullName(ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ GetCurrentPackageFamilyName(ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ GetCurrentPackagePath(ptr ptr)
+diff --git a/sdk/include/psdk/appmodel.h b/sdk/include/psdk/appmodel.h
+index 61aa3be7..947dae7b 100644
+--- a/sdk/include/psdk/appmodel.h
++++ b/sdk/include/psdk/appmodel.h
+@@ -68,6 +68,25 @@ typedef struct PACKAGE_ID
+     PWSTR publisherId;
+ } PACKAGE_ID;
+ 
++/* Identity lengths exclude the terminating NUL. */
++#define PACKAGE_NAME_MIN_LENGTH 3
++#define PACKAGE_NAME_MAX_LENGTH 50
++#define PACKAGE_RESOURCEID_MAX_LENGTH 30
++#define PACKAGE_PUBLISHERID_MAX_LENGTH 13
++#define PACKAGE_FAMILY_NAME_MAX_LENGTH 64
++#define PACKAGE_FULL_NAME_MAX_LENGTH 127
++#define PACKAGE_INFORMATION_BASIC 0x00000000
++#define PACKAGE_INFORMATION_FULL  0x00000100
++
++WINBASEAPI LONG WINAPI PackageIdFromFullName(PCWSTR, UINT32, UINT32 *, BYTE *);
++WINBASEAPI LONG WINAPI PackageFamilyNameFromFullName(PCWSTR, UINT32 *, PWSTR);
++WINBASEAPI LONG WINAPI PackageNameAndPublisherIdFromFamilyName(PCWSTR, UINT32 *, PWSTR, UINT32 *, PWSTR);
++WINBASEAPI LONG WINAPI GetPackagesByPackageFamily(PCWSTR, UINT32 *, PWSTR *, UINT32 *, PWSTR);
++WINBASEAPI LONG WINAPI GetPackagePathByFullName(PCWSTR, UINT32 *, PWSTR);
++WINBASEAPI LONG WINAPI GetCurrentPackageFullName(UINT32 *, PWSTR);
++WINBASEAPI LONG WINAPI GetCurrentPackageFamilyName(UINT32 *, PWSTR);
++WINBASEAPI LONG WINAPI GetCurrentPackagePath(UINT32 *, PWSTR);
++
+ WINBASEAPI
+ _Check_return_
+ _Success_(return == ERROR_SUCCESS)
