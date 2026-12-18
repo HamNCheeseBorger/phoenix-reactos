@@ -1,0 +1,5 @@
+(/ntoskrnl/mm/section.c:5591) PHX prefetch: pages=2 before=0 after=2 status=00000000
+(/ntoskrnl/mm/section.c:5591) PHX prefetch: pages=3 before=0 after=3 status=00000000
+(/ntoskrnl/mm/section.c:5591) PHX prefetch: pages=2 before=2 after=2 status=00000000
+(/ntoskrnl/mm/section.c:5591) PHX prefetch: pages=3 before=3 after=3 status=00000000
+(/ntoskrnl/mm/section.c:5591) PHX prefetch: pages=1 before=0 after=1 status=00000000

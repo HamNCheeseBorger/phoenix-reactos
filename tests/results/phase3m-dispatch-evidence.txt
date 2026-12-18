@@ -1,0 +1,4 @@
+PHX WER helper exit=0
+PHX WER helper exit=1
+PHX WER helper exit=0
+PHX WER helper exit=1460

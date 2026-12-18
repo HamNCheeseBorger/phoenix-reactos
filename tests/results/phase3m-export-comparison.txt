@@ -1,0 +1,4 @@
+kernel32 named exports: 1297 -> 1299 previous ordinal changes: 0
+ + WerRegisterRuntimeExceptionModule ordinal index 1297
+ + WerUnregisterRuntimeExceptionModule ordinal index 1298
+ntdll named exports: 1830 -> 1830 previous ordinal changes: 0

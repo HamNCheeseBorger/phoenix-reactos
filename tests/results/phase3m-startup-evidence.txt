@@ -1,0 +1,91 @@
+AMD64 GCC machine-code evidence: both startup wrappers call UnhandledExceptionFilter and save exception code in a stack slot.
+Source commit 954869f2ac60370e31d28041717a3ac5d3756c79
+000007ffb50123b5 <BaseProcessStartup>:
+ 7ffb50123b5:	55                   	push   %rbp
+ 7ffb50123b6:	48 89 e5             	mov    %rsp,%rbp
+ 7ffb50123b9:	41 57                	push   %r15
+ 7ffb50123bb:	41 56                	push   %r14
+ 7ffb50123bd:	41 55                	push   %r13
+ 7ffb50123bf:	41 54                	push   %r12
+ 7ffb50123c1:	57                   	push   %rdi
+ 7ffb50123c2:	56                   	push   %rsi
+ 7ffb50123c3:	53                   	push   %rbx
+ 7ffb50123c4:	48 83 ec 38          	sub    $0x38,%rsp
+ 7ffb50123c8:	48 89 4d 10          	mov    %rcx,0x10(%rbp)
+ 7ffb50123cc:	48 8b 1d bd df 08 00 	mov    0x8dfbd(%rip),%rbx        # 7ffb50a0390 <__imp_NtSetInformationThread>
+
+000007ffb50123d3 <__seh2$$begin_try__471>:
+ 7ffb50123d3:	41 b9 08 00 00 00    	mov    $0x8,%r9d
+ 7ffb50123d9:	4c 8d 45 10          	lea    0x10(%rbp),%r8
+ 7ffb50123dd:	ba 09 00 00 00       	mov    $0x9,%edx
+ 7ffb50123e2:	48 c7 c1 fe ff ff ff 	mov    $0xfffffffffffffffe,%rcx
+ 7ffb50123e9:	ff d3                	call   *%rbx
+ 7ffb50123eb:	ff 55 10             	call   *0x10(%rbp)
+ 7ffb50123ee:	89 45 bc             	mov    %eax,-0x44(%rbp)
+ 7ffb50123f1:	eb                   	.byte 0xeb
+
+000007ffb50123f2 <__seh2$$end_try__471>:
+ 7ffb50123f2:	2d                   	.byte 0x2d
+
+000007ffb50123f3 <__seh2$$filter__471>:
+ 7ffb50123f3:	48 89 e8             	mov    %rbp,%rax
+ 7ffb50123f6:	4c 8d 05 05 00 00 00 	lea    0x5(%rip),%r8        # 7ffb5012402 <__seh2$$filter__471+0xf>
+ 7ffb50123fd:	e9 2e e7 ff ff       	jmp    7ffb5010b30 <__seh2_global_filter_func>
+ 7ffb5012402:	48 8b 01             	mov    (%rcx),%rax
+ 7ffb5012405:	8b 00                	mov    (%rax),%eax
+ 7ffb5012407:	89 45 bc             	mov    %eax,-0x44(%rbp)
+ 7ffb501240a:	e8 e7 5e ff ff       	call   7ffb50082f6 <UnhandledExceptionFilter>
+ 7ffb501240f:	e9 38 e7 ff ff       	jmp    7ffb5010b4c <__seh2_global_filter_func_exit>
+
+000007ffb5012414 <__seh2$$begin_except__471>:
+ 7ffb5012414:	48 8b 05 95 9f 06 00 	mov    0x69f95(%rip),%rax        # 7ffb507c3b0 <.refptr.BaseRunningInServerProcess>
+ 7ffb501241b:	80 38 00             	cmpb   $0x0,(%rax)
+ 7ffb501241e:	74 08                	je     7ffb5012428 <__seh2$$begin_except__471+0x14>
+ 7ffb5012420:	8b 4d bc             	mov    -0x44(%rbp),%ecx
+ 7ffb5012423:	e8 9a af 00 00       	call   7ffb501d3c2 <ExitThread>
+ 7ffb5012428:	8b 4d bc             	mov    -0x44(%rbp),%ecx
+000007ffb501d4c2 <BaseThreadStartup>:
+ 7ffb501d4c2:	55                   	push   %rbp
+ 7ffb501d4c3:	48 89 e5             	mov    %rsp,%rbp
+ 7ffb501d4c6:	41 57                	push   %r15
+ 7ffb501d4c8:	41 56                	push   %r14
+ 7ffb501d4ca:	41 55                	push   %r13
+ 7ffb501d4cc:	41 54                	push   %r12
+ 7ffb501d4ce:	57                   	push   %rdi
+ 7ffb501d4cf:	56                   	push   %rsi
+ 7ffb501d4d0:	53                   	push   %rbx
+ 7ffb501d4d1:	48 83 ec 38          	sub    $0x38,%rsp
+ 7ffb501d4d5:	48 89 ce             	mov    %rcx,%rsi
+ 7ffb501d4d8:	48 89 d3             	mov    %rdx,%rbx
+
+000007ffb501d4db <__seh2$$begin_try__81>:
+ 7ffb501d4db:	65 48 8b 04 25 30 00 	mov    %gs:0x30,%rax
+ 7ffb501d4e2:	00 00 
+ 7ffb501d4e4:	81 78 20 00 1e 00 00 	cmpl   $0x1e00,0x20(%rax)
+ 7ffb501d4eb:	74 0a                	je     7ffb501d4f7 <__seh2$$end_try__81+0x1>
+ 7ffb501d4ed:	48 89 d9             	mov    %rbx,%rcx
+ 7ffb501d4f0:	ff d6                	call   *%rsi
+ 7ffb501d4f2:	89 45 bc             	mov    %eax,-0x44(%rbp)
+ 7ffb501d4f5:	eb                   	.byte 0xeb
+
+000007ffb501d4f6 <__seh2$$end_try__81>:
+ 7ffb501d4f6:	13 48 8b             	adc    -0x75(%rax),%ecx
+ 7ffb501d4f9:	05 b2 ee 05 00       	add    $0x5eeb2,%eax
+ 7ffb501d4fe:	80 38 00             	cmpb   $0x0,(%rax)
+ 7ffb501d501:	75 ea                	jne    7ffb501d4ed <__seh2$$begin_try__81+0x12>
+ 7ffb501d503:	e8 78 3f 04 00       	call   7ffb5061480 <CsrNewThread>
+ 7ffb501d508:	eb e3                	jmp    7ffb501d4ed <__seh2$$begin_try__81+0x12>
+ 7ffb501d50a:	eb 2d                	jmp    7ffb501d539 <__seh2$$begin_except__81+0xc>
+
+000007ffb501d50c <__seh2$$filter__81>:
+ 7ffb501d50c:	48 89 e8             	mov    %rbp,%rax
+ 7ffb501d50f:	4c 8d 05 05 00 00 00 	lea    0x5(%rip),%r8        # 7ffb501d51b <__seh2$$filter__81+0xf>
+ 7ffb501d516:	e9 85 f8 ff ff       	jmp    7ffb501cda0 <__seh2_global_filter_func>
+ 7ffb501d51b:	48 8b 01             	mov    (%rcx),%rax
+ 7ffb501d51e:	8b 00                	mov    (%rax),%eax
+ 7ffb501d520:	89 45 bc             	mov    %eax,-0x44(%rbp)
+ 7ffb501d523:	e8 ce ad fe ff       	call   7ffb50082f6 <UnhandledExceptionFilter>
+ 7ffb501d528:	e9 8f f8 ff ff       	jmp    7ffb501cdbc <__seh2_global_filter_func_exit>
+
+000007ffb501d52d <__seh2$$begin_except__81>:
+ 7ffb501d52d:	48 8b 05 7c ee 05 00 	mov    0x5ee7c(%rip),%rax        # 7ffb507c3b0 <.refptr.BaseRunningInServerProcess>

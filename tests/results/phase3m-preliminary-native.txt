@@ -1,0 +1,38 @@
+PASS both runtime exception exports resolved
+PASS not allowlisted
+PASS null path
+PASS unreadable path
+PASS relative path
+PASS UNC path
+PASS parent traversal
+PASS alternate stream
+PASS non DLL
+PASS wrong registry type written
+PASS wrong registry type rejected
+PASS allowlist value created
+PASS register null context
+PASS register idempotently with case variant
+PASS no DLL loaded during registration
+PASS wrong context cannot remove
+PASS unregister case insensitively
+PASS duplicate register did not add slot
+PASS 16 distinct registrations
+PASS bounded registration table
+PASS all registrations removed
+PASS table reusable
+PASS revoke allowlist
+PASS unregister revoked module
+PASS restore allowlist
+INFO child normal wait=0 exit=00000000
+PASS normal child exits
+PASS normal exit does not dispatch
+INFO child crash wait=0 exit=00000080
+FAIL unhandled exception exits
+FAIL actual out of process event, signatures, debugger, first claimant
+INFO child unregister wait=0 exit=00000080
+FAIL unregistered child exception exits
+PASS unregistered child does not dispatch
+INFO child revoked wait=0 exit=00000080
+FAIL revoked child exception exits
+PASS allowlist revalidated at dispatch
+SUMMARY pass=29 fail=4

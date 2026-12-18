@@ -22,7 +22,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 
 ## Phase 3 native AMD64 behavior tests
 
-| Source | Guest report | Expected checks at the 3L checkpoint |
+| Source | Guest report | Expected checks at the 3M checkpoint |
 |---|---|---:|
 | [phase3a-regression.c](phase3a-regression.c) | PHX3A.TXT | 24 |
 | [phase3b-regression.c](phase3b-regression.c) | PHX3B.TXT | 26 |
@@ -36,6 +36,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 | [phase3j-regression.c](phase3j-regression.c) | PHX3J.TXT | 46 |
 | [phase3k-regression.c](phase3k-regression.c) | PHX3K.TXT | 49 |
 | [phase3l-regression.c](phase3l-regression.c) | PHX3L.TXT | 57 |
+| [phase3m-regression.c](phase3m-regression.c) | PHX3M.TXT | 42 |
 
 The later suites are separate native PE32+ programs. Compile older suites using the project-local `x86_64-w64-mingw32-gcc -O2 -Wall -static` convention and put them on a freshly created FAT12 test floppy. For example, from the harness root:
 
@@ -127,3 +128,13 @@ cmd /k a:\phx3l.exe a:\phx3l.txt
 ```
 
 The fixture enables the irreversible Win32k restriction only in a disposable child, initializes USER32 for the raw baseline syscall, checks actual denial and continued non-GUI service, independent process state, a newly created thread, permission and malformed-buffer paths. Do not set the restriction in the shell or the LiveCD desktop. Wait for the prompt, stop the VM, extract PHX3L.TXT. Results: [57 new](results/phase3l-regression.txt), [488 former](results/phase3l-earlier-regression.txt), [NX rerun](results/phase3l-nx-rerun.txt), [stub and denial target](results/phase3l-win32k-stub.txt), [export comparison](results/phase3l-export-comparison.txt), [phase report](../docs/phase3l.md). No other mitigation policy or browser security is claimed.
+
+## Phase 3M: bounded real local runtime exception callback lifecycle
+
+Run `bash tests/fixtures/phase3m/build.sh`. Explicitly build kernel32 and phxwer before staging the LiveCD. Boot disposable offline, diskless guest with fixture floppy and run:
+
+```text
+cmd /k a:\phx3m.exe a:\phx3m.txt
+```
+
+The CRT-free synthetic child intentionally crashes; the DLL writes synthetic markers to the floppy. The guest test temporarily changes only the fixture allowlist value. Do not test on the recovery system or physical hardware. Wait for the prompt, stop guest, extract PHX3M.TXT. [Results](results/phase3m-regression.txt) (42 checks), [545 earlier](results/phase3m-earlier-regression.txt), [NX](results/phase3m-nx-rerun.txt), [dispatch evidence](results/phase3m-dispatch-evidence.txt), [phase notes](../docs/phase3m.md). No claim of full Windows Error Reporting, browser launch or sandbox readiness.

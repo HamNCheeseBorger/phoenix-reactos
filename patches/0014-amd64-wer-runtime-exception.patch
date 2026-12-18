@@ -1,0 +1,602 @@
+diff --git a/base/system/CMakeLists.txt b/base/system/CMakeLists.txt
+index aa7e071e..8f8acca1 100644
+--- a/base/system/CMakeLists.txt
++++ b/base/system/CMakeLists.txt
+@@ -18,3 +18,7 @@ add_subdirectory(smss)
+ add_subdirectory(subst)
+ add_subdirectory(userinit)
+ add_subdirectory(winlogon)
++
++if(ARCH STREQUAL "amd64")
++    add_subdirectory(phxwer)
++endif()
+diff --git a/base/system/phxwer/CMakeLists.txt b/base/system/phxwer/CMakeLists.txt
+new file mode 100644
+index 00000000..886e8c70
+--- /dev/null
++++ b/base/system/phxwer/CMakeLists.txt
+@@ -0,0 +1,4 @@
++add_executable(phxwer phxwer.c)
++set_module_type(phxwer win32cui UNICODE)
++add_importlibs(phxwer advapi32 msvcrt kernel32 ntdll)
++add_cd_file(TARGET phxwer DESTINATION reactos/system32 FOR all)
+diff --git a/base/system/phxwer/phxwer.c b/base/system/phxwer/phxwer.c
+new file mode 100644
+index 00000000..5245addf
+--- /dev/null
++++ b/base/system/phxwer/phxwer.c
+@@ -0,0 +1,143 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Local runtime exception callback host. This intentionally has no reporter
++ * service, network or privilege elevation. Treat callback data as untrusted.
++ */
++#include <windows.h>
++#include <ndk/psfuncs.h>
++#include <stdlib.h>
++#include <reactos/phoenix_wer.h>
++
++#ifndef LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
++#define LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR 0x100
++#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x800
++#endif
++
++static BOOL Allowed(PCWSTR Path)
++{
++    HKEY Key;
++    DWORD Type, Data, Size = sizeof(Data);
++    LONG Error;
++    if (!PhxWerPathValid(Path)) return FALSE;
++    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, PHX_WER_KEY, 0, KEY_QUERY_VALUE, &Key))
++        return FALSE;
++    Error = RegQueryValueExW(Key, Path, NULL, &Type, (PBYTE)&Data, &Size);
++    RegCloseKey(Key);
++    return Error == ERROR_SUCCESS && Type == REG_DWORD && Size == sizeof(Data);
++}
++
++static BOOL TextValid(WCHAR *Text, DWORD Count, DWORD Capacity)
++{
++    DWORD i;
++    if (!Count || Count > Capacity || !Text[0]) return FALSE;
++    for (i = 0; i < Count; ++i)
++        if (!Text[i]) return TRUE;
++    return FALSE;
++}
++
++static BOOL Dispatch(const PHX_WER_ENTRY *Entry, const PHX_WER_INFO *Info)
++{
++    HMODULE Module;
++    PHX_WER_EVENT Event;
++    PHX_WER_SIGNATURE Signature;
++    PHX_WER_DEBUGGER Debugger;
++    BOOL Claim = FALSE, Custom = FALSE, Auto = FALSE, Done = FALSE;
++    WCHAR Name[MAX_PATH] = {0}, Value[MAX_PATH] = {0};
++    DWORD NameLength = MAX_PATH, ValueLength, Count = 0, Index;
++    if (!Allowed(Entry->Path)) return FALSE;
++    Module = LoadLibraryExW(Entry->Path, NULL,
++                            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
++    if (!Module) return FALSE;
++    Event = (PHX_WER_EVENT)GetProcAddress(Module, "OutOfProcessExceptionEventCallback");
++    Signature = (PHX_WER_SIGNATURE)GetProcAddress(Module, "OutOfProcessExceptionEventSignatureCallback");
++    Debugger = (PHX_WER_DEBUGGER)GetProcAddress(Module, "OutOfProcessExceptionEventDebuggerLaunchCallback");
++    if (!Event || !Signature || !Debugger) goto Exit;
++    if (FAILED(Event((PVOID)Entry->Context, Info, &Claim, Name, &NameLength, &Count)) ||
++        !Claim || Count < 1 || Count > 10 || !TextValid(Name, NameLength, MAX_PATH))
++        goto Exit;
++    for (Index = 0; Index < Count; ++Index)
++    {
++        ZeroMemory(Name, sizeof(Name));
++        ZeroMemory(Value, sizeof(Value));
++        NameLength = ValueLength = MAX_PATH;
++        if (FAILED(Signature((PVOID)Entry->Context, Info, Index, Name, &NameLength,
++                             Value, &ValueLength)) ||
++            !TextValid(Name, NameLength, MAX_PATH) || !TextValid(Value, ValueLength, MAX_PATH))
++            goto Exit;
++    }
++    ZeroMemory(Name, sizeof(Name));
++    NameLength = MAX_PATH;
++    if (FAILED(Debugger((PVOID)Entry->Context, Info, &Custom, Name, &NameLength, &Auto)))
++        goto Exit;
++    /* The helper never launches plugin-supplied commands. The existing ReactOS
++     * exception handler owns debugger policy and disposition. */
++    Done = TRUE;
++Exit:
++    FreeLibrary(Module);
++    return Done;
++}
++
++int wmain(int argc, WCHAR **argv)
++{
++    PROCESS_BASIC_INFORMATION Basic;
++    WCHAR *End;
++    DWORD ParentId, i;
++    ULONG_PTR MappingValue;
++    HANDLE Parent = NULL, Mapping = NULL, Process = NULL, Thread = NULL;
++    PHX_WER_PACKET *View = NULL, Packet;
++    PHX_WER_INFO Info;
++    int Result = 1;
++    SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS);
++    if (argc != 3) return 1;
++    ParentId = wcstoul(argv[1], &End, 10);
++    if (*End || !ParentId) return 1;
++    MappingValue = _wcstoui64(argv[2], &End, 10);
++    if (*End || !MappingValue) return 1;
++    if (NtQueryInformationProcess(GetCurrentProcess(), ProcessBasicInformation,
++                                  &Basic, sizeof(Basic), NULL) < 0 ||
++        (ULONG_PTR)Basic.InheritedFromUniqueProcessId != ParentId)
++        return 1;
++    Parent = OpenProcess(PROCESS_DUP_HANDLE, FALSE, ParentId);
++    if (!Parent) goto Cleanup;
++    if (!DuplicateHandle(Parent, (HANDLE)MappingValue, GetCurrentProcess(),
++                         &Mapping, FILE_MAP_READ, FALSE, 0))
++        goto Cleanup;
++    View = MapViewOfFile(Mapping, FILE_MAP_READ, 0, 0, sizeof(Packet));
++    if (!View) goto Cleanup;
++    CopyMemory(&Packet, View, sizeof(Packet));
++    if (Packet.Magic != PHX_WER_MAGIC || Packet.Size != sizeof(Packet) ||
++        Packet.Count == 0 || Packet.Count > PHX_WER_SLOTS ||
++        Packet.ProcessId != ParentId ||
++        Packet.Record.ExceptionRecord ||
++        Packet.Record.NumberParameters > EXCEPTION_MAXIMUM_PARAMETERS)
++        goto Cleanup;
++    if (!DuplicateHandle(Parent, Packet.Process, GetCurrentProcess(), &Process,
++                         PHX_WER_PROCESS_ACCESS, FALSE, 0) ||
++        !DuplicateHandle(Parent, Packet.Thread, GetCurrentProcess(), &Thread,
++                         PHX_WER_THREAD_ACCESS, FALSE, 0) ||
++        GetProcessId(Process) != ParentId || GetThreadId(Thread) != Packet.ThreadId ||
++        GetProcessIdOfThread(Thread) != ParentId)
++        goto Cleanup;
++    UnmapViewOfFile(View); View = NULL;
++    CloseHandle(Mapping); Mapping = NULL;
++    CloseHandle(Parent); Parent = NULL;
++    ZeroMemory(&Info, sizeof(Info));
++    Info.dwSize = sizeof(Info);
++    Info.hProcess = Process;
++    Info.hThread = Thread;
++    Info.exceptionRecord = Packet.Record;
++    Info.context = Packet.Context;
++    Info.bIsFatal = TRUE;
++    for (i = 0; i < Packet.Count; ++i)
++        if (Dispatch(&Packet.Entry[i], &Info))
++        {
++            Result = 0;
++            break;
++        }
++Cleanup:
++    if (View) UnmapViewOfFile(View);
++    if (Mapping) CloseHandle(Mapping);
++    if (Parent) CloseHandle(Parent);
++    if (Thread) CloseHandle(Thread);
++    if (Process) CloseHandle(Process);
++    return Result;
++}
+diff --git a/dll/win32/kernel32/CMakeLists.txt b/dll/win32/kernel32/CMakeLists.txt
+index 58d5e531..24cde11c 100644
+--- a/dll/win32/kernel32/CMakeLists.txt
++++ b/dll/win32/kernel32/CMakeLists.txt
+@@ -26,6 +26,7 @@ list(APPEND SOURCE
+     client/dllmain.c
+     client/environ.c
+     client/except.c
++    client/wer.c
+     client/fiber.c
+     client/handle.c
+     client/heapmem.c
+diff --git a/dll/win32/kernel32/client/except.c b/dll/win32/kernel32/client/except.c
+index 7b352af4..dec3a706 100644
+--- a/dll/win32/kernel32/client/except.c
++++ b/dll/win32/kernel32/client/except.c
+@@ -13,6 +13,9 @@
+ 
+ #include <k32.h>
+ #include <strsafe.h>
++#ifdef _M_AMD64
++VOID WerReportRuntimeException(PEXCEPTION_POINTERS Exception);
++#endif
+ 
+ #define NDEBUG
+ #include <debug.h>
+@@ -357,6 +360,11 @@ UnhandledExceptionFilter(IN PEXCEPTION_POINTERS ExceptionInfo)
+             return RetValue;
+     }
+ 
++#ifdef _M_AMD64
++    /* Local explicit opt-in callbacks; no reporting UI or disposition change. */
++    WerReportRuntimeException(ExceptionInfo);
++#endif
++
+     /* ReactOS-specific: DPRINT a stack trace */
+     PrintStackTrace(ExceptionInfo);
+ 
+diff --git a/dll/win32/kernel32/client/proc.c b/dll/win32/kernel32/client/proc.c
+index 72948e76..1a5c4db0 100644
+--- a/dll/win32/kernel32/client/proc.c
++++ b/dll/win32/kernel32/client/proc.c
+@@ -451,6 +451,12 @@ WINAPI
+ BaseProcessStartup(
+     _In_ PPROCESS_START_ROUTINE lpStartAddress)
+ {
++    volatile DWORD ExitCode;
++    BOOL Fatal = FALSE;
++
++    /* Keep the normal return path reachable inside the protected scope.
++     * With AMD64 GCC PSEH, a noreturn ExitThread inside the try causes
++     * the compiler to discard the exception filter and handler. */
+     _SEH2_TRY
+     {
+         /* Set our Start Address */
+@@ -460,23 +466,20 @@ BaseProcessStartup(
+                                sizeof(PPROCESS_START_ROUTINE));
+ 
+         /* Call the Start Routine */
+-        ExitThread(lpStartAddress());
++        ExitCode = lpStartAddress();
+     }
+-    _SEH2_EXCEPT(UnhandledExceptionFilter(_SEH2_GetExceptionInformation()))
++    _SEH2_EXCEPT((ExitCode = _SEH2_GetExceptionCode(),
++                  UnhandledExceptionFilter(_SEH2_GetExceptionInformation())))
+     {
+-        /* Get the Exit code from the SEH Handler */
+-        if (!BaseRunningInServerProcess)
+-        {
+-            /* Kill the whole process, usually */
+-            ExitProcess(_SEH2_GetExceptionCode());
+-        }
+-        else
+-        {
+-            /* If running inside CSRSS, kill just this thread */
+-            ExitThread(_SEH2_GetExceptionCode());
+-        }
++        /* The AMD64 filter trampoline restores registers; preserve the
++         * exception code in a volatile stack slot before unwinding. */
++        Fatal = TRUE;
+     }
+     _SEH2_END;
++
++    if (Fatal && !BaseRunningInServerProcess)
++        ExitProcess(ExitCode);
++    ExitThread(ExitCode);
+ }
+ 
+ BOOLEAN
+diff --git a/dll/win32/kernel32/client/thread.c b/dll/win32/kernel32/client/thread.c
+index 7a5aa1fb..575cd2ca 100644
+--- a/dll/win32/kernel32/client/thread.c
++++ b/dll/win32/kernel32/client/thread.c
+@@ -59,6 +59,12 @@ BaseThreadStartup(
+     _In_ LPTHREAD_START_ROUTINE lpStartAddress,
+     _In_ LPVOID lpParameter)
+ {
++    volatile DWORD ExitCode;
++    BOOL Fatal = FALSE;
++
++    /* Keep the normal return path reachable inside the protected scope.
++     * With AMD64 GCC PSEH, a noreturn ExitThread inside the try causes
++     * the compiler to discard the exception filter and handler. */
+     /* Attempt to call the Thread Start Address */
+     _SEH2_TRY
+     {
+@@ -70,23 +76,20 @@ BaseThreadStartup(
+         }
+ 
+         /* Get the exit code from the Thread Start */
+-        ExitThread(lpStartAddress(lpParameter));
++        ExitCode = lpStartAddress(lpParameter);
+     }
+-    _SEH2_EXCEPT(UnhandledExceptionFilter(_SEH2_GetExceptionInformation()))
++    _SEH2_EXCEPT((ExitCode = _SEH2_GetExceptionCode(),
++                  UnhandledExceptionFilter(_SEH2_GetExceptionInformation())))
+     {
+-        /* Get the Exit code from the SEH Handler */
+-        if (!BaseRunningInServerProcess)
+-        {
+-            /* Kill the whole process, usually */
+-            ExitProcess(_SEH2_GetExceptionCode());
+-        }
+-        else
+-        {
+-            /* If running inside CSRSS, kill just this thread */
+-            ExitThread(_SEH2_GetExceptionCode());
+-        }
++        /* The AMD64 filter trampoline restores registers; preserve the
++         * exception code in a volatile stack slot before unwinding. */
++        Fatal = TRUE;
+     }
+     _SEH2_END;
++
++    if (Fatal && !BaseRunningInServerProcess)
++        ExitProcess(ExitCode);
++    ExitThread(ExitCode);
+ }
+ 
+ VOID
+diff --git a/dll/win32/kernel32/client/wer.c b/dll/win32/kernel32/client/wer.c
+new file mode 100644
+index 00000000..982a619a
+--- /dev/null
++++ b/dll/win32/kernel32/client/wer.c
+@@ -0,0 +1,199 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Phoenix AMD64 runtime exception module registration and local dispatch.
++ */
++#include <k32.h>
++#ifdef _M_AMD64
++#include <strsafe.h>
++#include <reactos/phoenix_wer.h>
++
++static PHX_WER_ENTRY WerEntries[PHX_WER_SLOTS];
++static DWORD WerCount;
++static volatile LONG WerLock, WerReporting;
++
++static HRESULT WerCapture(PCWSTR Input, WCHAR Path[MAX_PATH])
++{
++    DWORD i;
++    if (!Input) return E_INVALIDARG;
++    _SEH2_TRY
++    {
++        for (i = 0; i < MAX_PATH; ++i)
++        {
++            Path[i] = Input[i];
++            if (!Path[i]) break;
++        }
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        i = MAX_PATH;
++    }
++    _SEH2_END;
++    return i < MAX_PATH && PhxWerPathValid(Path) ? S_OK : E_INVALIDARG;
++}
++
++static BOOL WerAllowed(PCWSTR Path)
++{
++    static const UNICODE_STRING Key =
++        RTL_CONSTANT_STRING(L"\\Registry\\Machine\\" PHX_WER_KEY);
++    OBJECT_ATTRIBUTES Attributes;
++    UNICODE_STRING Name;
++    HANDLE Handle;
++    ULONG Size;
++    ULONG Buffer[(FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(DWORD) + 3) / 4];
++    PKEY_VALUE_PARTIAL_INFORMATION Info = (PVOID)Buffer;
++    NTSTATUS Status;
++    InitializeObjectAttributes(&Attributes, (PUNICODE_STRING)&Key,
++                               OBJ_CASE_INSENSITIVE, NULL, NULL);
++    Status = NtOpenKey(&Handle, KEY_QUERY_VALUE, &Attributes);
++    if (!NT_SUCCESS(Status)) return FALSE;
++    RtlInitUnicodeString(&Name, Path);
++    Status = NtQueryValueKey(Handle, &Name, KeyValuePartialInformation,
++                             Info, sizeof(Buffer), &Size);
++    NtClose(Handle);
++    return NT_SUCCESS(Status) && Info->Type == REG_DWORD && Info->DataLength == sizeof(DWORD);
++}
++
++HRESULT WINAPI WerRegisterRuntimeExceptionModule(PCWSTR Module, PVOID Context)
++{
++    WCHAR Path[MAX_PATH] = {0};
++    DWORD i, Attr;
++    HRESULT Hr = WerCapture(Module, Path);
++    if (FAILED(Hr)) return Hr;
++    if (!WerAllowed(Path)) return E_ACCESSDENIED;
++    Attr = GetFileAttributesW(Path);
++    if (Attr == INVALID_FILE_ATTRIBUTES) return HRESULT_FROM_WIN32(GetLastError());
++    if (Attr & FILE_ATTRIBUTE_DIRECTORY) return E_INVALIDARG;
++    if (InterlockedCompareExchange(&WerLock, 1, 0))
++        return HRESULT_FROM_WIN32(ERROR_BUSY);
++    for (i = 0; i < WerCount; ++i)
++        if (WerEntries[i].Context == (ULONG_PTR)Context &&
++            !lstrcmpiW(WerEntries[i].Path, Path))
++            break;
++    if (i == WerCount)
++    {
++        if (WerCount == PHX_WER_SLOTS)
++            Hr = HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_MEMORY);
++        else
++        {
++            RtlCopyMemory(WerEntries[i].Path, Path, sizeof(Path));
++            WerEntries[i].Context = (ULONG_PTR)Context;
++            ++WerCount;
++        }
++    }
++    InterlockedExchange(&WerLock, 0);
++    return Hr;
++}
++
++HRESULT WINAPI WerUnregisterRuntimeExceptionModule(PCWSTR Module, PVOID Context)
++{
++    WCHAR Path[MAX_PATH] = {0};
++    DWORD i;
++    HRESULT Hr = WerCapture(Module, Path);
++    if (FAILED(Hr)) return Hr;
++    if (InterlockedCompareExchange(&WerLock, 1, 0))
++        return HRESULT_FROM_WIN32(ERROR_BUSY);
++    for (i = 0; i < WerCount; ++i)
++        if (WerEntries[i].Context == (ULONG_PTR)Context &&
++            !lstrcmpiW(WerEntries[i].Path, Path))
++            break;
++    if (i == WerCount)
++        Hr = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
++    else
++    {
++        --WerCount;
++        RtlMoveMemory(&WerEntries[i], &WerEntries[i + 1],
++                      (WerCount - i) * sizeof(WerEntries[0]));
++        RtlZeroMemory(&WerEntries[WerCount], sizeof(WerEntries[0]));
++    }
++    InterlockedExchange(&WerLock, 0);
++    return Hr;
++}
++
++/* Best effort only: do not wait for a possibly abandoned registration lock.
++ * No callback DLL is loaded into the faulting process. No inheritable handles,
++ * no service token, no uploads, no change to the existing exception disposition.
++ */
++VOID WerReportRuntimeException(PEXCEPTION_POINTERS Exception)
++{
++    HANDLE Token, Mapping = NULL, Process = NULL, Thread = NULL;
++    PHX_WER_PACKET *Packet = NULL;
++    WCHAR Directory[MAX_PATH], Image[MAX_PATH], Command[MAX_PATH + 80];
++    WCHAR Environment[2] = {0, 0};
++    STARTUPINFOW Startup = {0};
++    PROCESS_INFORMATION Child;
++    DWORD n, Flags = 0, Result = 0;
++    NTSTATUS Status;
++    BOOL Captured = FALSE;
++    typedef BOOL (WINAPI *QUERY_MITIGATION)(HANDLE, ULONG, PVOID, SIZE_T);
++    QUERY_MITIGATION Query;
++    if (BaseRunningInServerProcess || !WerCount ||
++        InterlockedCompareExchange(&WerReporting, 1, 0))
++        return;
++    Status = NtOpenThreadToken(NtCurrentThread(), TOKEN_QUERY, TRUE, &Token);
++    if (NT_SUCCESS(Status)) NtClose(Token);
++    if (Status != STATUS_NO_TOKEN) goto Cleanup;
++    Query = (QUERY_MITIGATION)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
++                                            "GetProcessMitigationPolicy");
++    if (!Query || !Query(GetCurrentProcess(), 4, &Flags, sizeof(Flags)) || (Flags & 1))
++        goto Cleanup;
++    Mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
++                                 0, sizeof(*Packet), NULL);
++    if (!Mapping) goto Cleanup;
++    Packet = MapViewOfFile(Mapping, FILE_MAP_WRITE, 0, 0, sizeof(*Packet));
++    if (!Packet) goto Cleanup;
++    if (InterlockedCompareExchange(&WerLock, 1, 0)) goto Cleanup;
++    Packet->Count = WerCount;
++    RtlCopyMemory(Packet->Entry, WerEntries, sizeof(WerEntries));
++    InterlockedExchange(&WerLock, 0);
++    if (!Packet->Count) goto Cleanup;
++    _SEH2_TRY
++    {
++        Packet->Record = *Exception->ExceptionRecord;
++        Packet->Context = *Exception->ContextRecord;
++        Packet->Record.ExceptionRecord = NULL; /* Never dereference remote chains. */
++        Captured = Packet->Record.NumberParameters <= EXCEPTION_MAXIMUM_PARAMETERS;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { Captured = FALSE; }
++    _SEH2_END;
++    if (!Captured) goto Cleanup;
++    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(),
++                         &Process, PHX_WER_PROCESS_ACCESS, FALSE, 0) ||
++        !DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
++                         &Thread, PHX_WER_THREAD_ACCESS, FALSE, 0))
++        goto Cleanup;
++    Packet->Magic = PHX_WER_MAGIC;
++    Packet->Size = sizeof(*Packet);
++    Packet->ProcessId = GetCurrentProcessId();
++    Packet->ThreadId = GetCurrentThreadId();
++    Packet->Process = Process;
++    Packet->Thread = Thread;
++    n = GetSystemDirectoryW(Directory, MAX_PATH);
++    if (!n || n >= MAX_PATH ||
++        FAILED(StringCchPrintfW(Image, MAX_PATH, L"%ls\\phxwer.exe", Directory)) ||
++        FAILED(StringCchPrintfW(Command, ARRAYSIZE(Command), L"\"%ls\" %lu %I64u",
++                               Image, Packet->ProcessId, (ULONGLONG)(ULONG_PTR)Mapping)))
++        goto Cleanup;
++    UnmapViewOfFile(Packet);
++    Packet = NULL;
++    Startup.cb = sizeof(Startup);
++    if (CreateProcessW(Image, Command, NULL, NULL, FALSE,
++                       CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
++                       Environment, Directory, &Startup, &Child))
++    {
++        if (WaitForSingleObject(Child.hProcess, 8000) != WAIT_OBJECT_0)
++        {
++            TerminateProcess(Child.hProcess, ERROR_TIMEOUT);
++            WaitForSingleObject(Child.hProcess, 1000);
++        }
++        if (GetExitCodeProcess(Child.hProcess, &Result))
++            DbgPrint("PHX WER helper exit=%lu\n", Result);
++        CloseHandle(Child.hThread);
++        CloseHandle(Child.hProcess);
++    }
++Cleanup:
++    if (Packet) UnmapViewOfFile(Packet);
++    if (Mapping) CloseHandle(Mapping);
++    if (Process) CloseHandle(Process);
++    if (Thread) CloseHandle(Thread);
++    InterlockedExchange(&WerReporting, 0);
++}
++#endif
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index 63ed59cd..f127dc8b 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -1398,3 +1398,5 @@
+ ; Phoenix AMD64 enforced DEP query and Win32k dispatch restriction.
+ @ stdcall -arch=x86_64 -version=0x600+ GetProcessMitigationPolicy(ptr long ptr ptr)
+ @ stdcall -arch=x86_64 -version=0x600+ SetProcessMitigationPolicy(long ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ WerRegisterRuntimeExceptionModule(wstr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ WerUnregisterRuntimeExceptionModule(wstr ptr)
+diff --git a/sdk/include/reactos/phoenix_wer.h b/sdk/include/reactos/phoenix_wer.h
+new file mode 100644
+index 00000000..13a003fd
+--- /dev/null
++++ b/sdk/include/reactos/phoenix_wer.h
+@@ -0,0 +1,70 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Private transport between native AMD64 kernel32 and the unprivileged helper.
++ * Handles are owned by the crashing process until the helper exits.
++ */
++#ifndef _PHOENIX_WER_H_
++#define _PHOENIX_WER_H_
++#define PHX_WER_SLOTS 16
++#define PHX_WER_MAGIC 0x31524557
++#define PHX_WER_KEY L"Software\\Microsoft\\Windows\\Windows Error Reporting\\RuntimeExceptionHelperModules"
++#define PHX_WER_PROCESS_ACCESS (PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE)
++#define PHX_WER_THREAD_ACCESS (THREAD_QUERY_INFORMATION | THREAD_GET_CONTEXT | SYNCHRONIZE)
++typedef struct
++{
++    WCHAR Path[MAX_PATH];
++    ULONG_PTR Context;
++} PHX_WER_ENTRY;
++typedef struct
++{
++    DWORD Magic, Size, Count, ProcessId, ThreadId;
++    HANDLE Process, Thread;
++    EXCEPTION_RECORD Record;
++    CONTEXT Context;
++    PHX_WER_ENTRY Entry[PHX_WER_SLOTS];
++} PHX_WER_PACKET;
++/* Windows 7 prefix plus documented newer fields. */
++typedef struct
++{
++    DWORD dwSize;
++    HANDLE hProcess, hThread;
++    EXCEPTION_RECORD exceptionRecord;
++    CONTEXT context;
++    PCWSTR pwszReportId;
++    BOOL bIsFatal;
++    DWORD dwReserved;
++} PHX_WER_INFO;
++typedef HRESULT (WINAPI *PHX_WER_EVENT)(PVOID, const PHX_WER_INFO *, BOOL *, PWSTR, PDWORD, PDWORD);
++typedef HRESULT (WINAPI *PHX_WER_SIGNATURE)(PVOID, const PHX_WER_INFO *, DWORD, PWSTR, PDWORD, PWSTR, PDWORD);
++typedef HRESULT (WINAPI *PHX_WER_DEBUGGER)(PVOID, const PHX_WER_INFO *, PBOOL, PWSTR, PDWORD, PBOOL);
++
++/* Deliberately restrict registration to canonical local DOS paths. No aliases,
++ * relative paths, device namespaces, streams, UNC or ambiguous components. */
++static inline BOOL PhxWerPathValid(const WCHAR *Path)
++{
++    DWORD i, start = 3, n, drive;
++    WCHAR root[4];
++    for (n = 0; n < MAX_PATH && Path[n]; ++n) {}
++    if (n < 8 || n == MAX_PATH ||
++        !((Path[0] >= L'A' && Path[0] <= L'Z') ||
++          (Path[0] >= L'a' && Path[0] <= L'z')) ||
++        Path[1] != L':' || Path[2] != L'\\' ||
++        lstrcmpiW(Path + n - 4, L".dll"))
++        return FALSE;
++    for (i = 3; i <= n; ++i)
++    {
++        WCHAR c = Path[i];
++        if (c == L'\\' || !c)
++        {
++            if (i == start || Path[i - 1] == L'.' || Path[i - 1] == L' ')
++                return FALSE;
++            start = i + 1;
++        }
++        else if (c < 32 || c == L':' || c == L'/' || c == L'*' ||
++                 c == L'?' || c == L'"' || c == L'<' || c == L'>' || c == L'|')
++            return FALSE;
++    }
++    root[0] = Path[0]; root[1] = L':'; root[2] = L'\\'; root[3] = 0;
++    drive = GetDriveTypeW(root);
++    return drive == DRIVE_FIXED || drive == DRIVE_REMOVABLE || drive == DRIVE_CDROM;
++}
++#endif
