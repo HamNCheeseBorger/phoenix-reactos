@@ -19,3 +19,46 @@ cmd /k a:\phxprobe.exe a:\phxapi.txt
 Wait for COMPLETE and the command prompt. Eject the floppy (ensure guest writes have finished) before accessing the image on the host. Retrieve the report with `mcopy -i /path/to/probe.img ::PHXAPI.TXT results.txt`. A return code of 1 means one or more basic behavior tests failed; 2 means report creation failed. Never read or modify a writable mounted image simultaneously from the host.
 
 Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
+
+## Phase 3 native AMD64 behavior tests
+
+| Source | Guest report | Expected checks at the 3F checkpoint |
+|---|---|---:|
+| [phase3a-regression.c](phase3a-regression.c) | PHX3A.TXT | 24 |
+| [phase3b-regression.c](phase3b-regression.c) | PHX3B.TXT | 26 |
+| [phase3c-regression.c](phase3c-regression.c) | PHX3C.TXT | 38 |
+| [phase3d-regression.c](phase3d-regression.c) | PHX3D.TXT | 15 |
+| [phase3e-regression.c](phase3e-regression.c) | PHX3E.TXT | 40 |
+| [phase3f-regression.c](phase3f-regression.c) | PHX3F.TXT | 53 |
+
+The later suites are separate native PE32+ programs. Compile older suites using the project-local `x86_64-w64-mingw32-gcc -O2 -Wall -static` convention and put them on a freshly created FAT12 test floppy. For example, from the harness root:
+
+```bash
+source env.sh
+out=$(mktemp -d "$PWD/lab/regression-3a-e-XXXXXXXX")
+for phase in a b c d e; do
+  x86_64-w64-mingw32-gcc -O2 -Wall -static -o "$out/PHX3${phase^^}.EXE" "tests/phase3$phase-regression.c"
+done
+mformat -C -i "$out/regression.img" -f 1440 ::
+for exe in "$out"/*.EXE; do mcopy -i "$out/regression.img" "$exe" "::$(basename "$exe")"; done
+```
+
+The combined-floppy method was used in the local Phase 3E/3F lab. Check that today's compiler outputs fit; if not, use separate floppy images. For 3F use `bash tests/fixtures/phase3f/build.sh` instead so the test app and distinguishing native DLLs have the intended directory layout.
+
+Boot the staged candidate ISO in a disposable diskless, network-disconnected QEMU guest with the chosen test floppy mounted as drive A at startup. In a guest command prompt run the programs with output paths:
+
+```text
+a:\phx3a.exe a:\phx3a.txt
+a:\phx3b.exe a:\phx3b.txt
+a:\phx3c.exe a:\phx3c.txt
+a:\phx3d.exe a:\phx3d.txt
+a:\phx3e.exe a:\phx3e.txt
+```
+
+For 3F, reboot with its own test floppy as primary drive A and run:
+
+```text
+a:\app\phx3f.exe a:\phx3f.txt
+```
+
+Wait for each SUMMARY and COMPLETE line. Eject test media or stop the VM before extracting reports with mcopy. Check the guest-written reports for PASS/FAIL/SKIP (do not infer results from a successful process start). During 3F, a second/hot-swapped floppy was not recognized; attach the required media at boot instead. No CD hot-swap. Do not read/write mounted writable images from the host. Results: [earlier suite reruns](results/phase3f-earlier-regression.txt) and [3F](results/phase3f-regression.txt). For full reproducibility, record the exact candidate ISO hash, VM configuration, toolchain, report files and any deviations.
