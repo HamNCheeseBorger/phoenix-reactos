@@ -1,0 +1,430 @@
+diff --git a/dll/win32/kernel32/client/power.c b/dll/win32/kernel32/client/power.c
+index 4a486fe9..313a6cd5 100644
+--- a/dll/win32/kernel32/client/power.c
++++ b/dll/win32/kernel32/client/power.c
+@@ -230,3 +230,83 @@ SetThreadExecutionState(EXECUTION_STATE esFlags)
+ 
+     return esFlags;
+ }
++
++#ifdef _M_AMD64
++#include <phoenix_power.h>
++
++/* Detailed resource-backed reasons are deliberately unsupported. */
++HANDLE WINAPI
++PowerCreateRequest(PREASON_CONTEXT Context)
++{
++    PHX_POWER_CREATE_INPUT Input = {0};
++    HANDLE Handle;
++    NTSTATUS Status;
++    ULONG Index;
++
++    _SEH2_TRY
++    {
++        if (!Context || Context->Version != 0)
++            _SEH2_YIELD(goto Invalid);
++        if (Context->Flags == 2)
++            _SEH2_YIELD(goto Unsupported);
++        if (Context->Flags != 1 || !Context->Reason.SimpleReasonString)
++            _SEH2_YIELD(goto Invalid);
++        Input.Flags = 1;
++        for (Index = 0; Index < PHX_POWER_REASON_MAX; ++Index)
++        {
++            Input.Reason[Index] = Context->Reason.SimpleReasonString[Index];
++            if (Input.Reason[Index] == 0)
++                break;
++        }
++        if (Index == PHX_POWER_REASON_MAX || !Input.Reason[0])
++            _SEH2_YIELD(goto Invalid);
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        BaseSetLastNTError(_SEH2_GetExceptionCode());
++        _SEH2_YIELD(return INVALID_HANDLE_VALUE);
++    }
++    _SEH2_END;
++    Status = NtPowerInformation(PHX_POWER_CREATE, &Input, sizeof(Input), &Handle, sizeof(Handle));
++    if (NT_SUCCESS(Status))
++        return Handle;
++    BaseSetLastNTError(Status);
++    return INVALID_HANDLE_VALUE;
++Invalid:
++    SetLastError(ERROR_INVALID_PARAMETER);
++    return INVALID_HANDLE_VALUE;
++Unsupported:
++    SetLastError(ERROR_NOT_SUPPORTED);
++    return INVALID_HANDLE_VALUE;
++}
++
++static BOOL
++BasePowerChangeRequest(HANDLE Handle, DWORD Type, BOOL Set)
++{
++    PHX_POWER_ACTION_INPUT Input;
++    NTSTATUS Status;
++    Input.Handle = Handle;
++    Input.Type = Type;
++    Input.Set = Set;
++    Status = NtPowerInformation(PHX_POWER_ACTION, &Input, sizeof(Input), NULL, 0);
++    if (NT_SUCCESS(Status))
++        return TRUE;
++    if (Status == STATUS_OBJECT_TYPE_MISMATCH)
++        SetLastError(ERROR_INVALID_HANDLE);
++    else
++        BaseSetLastNTError(Status);
++    return FALSE;
++}
++
++BOOL WINAPI
++PowerSetRequest(HANDLE Handle, DWORD Type)
++{
++    return BasePowerChangeRequest(Handle, Type, TRUE);
++}
++
++BOOL WINAPI
++PowerClearRequest(HANDLE Handle, DWORD Type)
++{
++    return BasePowerChangeRequest(Handle, Type, FALSE);
++}
++#endif /* _M_AMD64 */
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index 1bf70b20..158d1d17 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -1385,3 +1385,8 @@
+ @ stdcall -arch=x86_64 -version=0x600+ GetCurrentPackageFullName(ptr ptr)
+ @ stdcall -arch=x86_64 -version=0x600+ GetCurrentPackageFamilyName(ptr ptr)
+ @ stdcall -arch=x86_64 -version=0x600+ GetCurrentPackagePath(ptr ptr)
++
++; Phoenix AMD64 kernel-owned, counted power request objects.
++@ stdcall -arch=x86_64 -version=0x600+ PowerCreateRequest(ptr)
++@ stdcall -arch=x86_64 -version=0x600+ PowerSetRequest(ptr long)
++@ stdcall -arch=x86_64 -version=0x600+ PowerClearRequest(ptr long)
+diff --git a/ntoskrnl/po/power.c b/ntoskrnl/po/power.c
+index a173efae..8a8f84c5 100644
+--- a/ntoskrnl/po/power.c
++++ b/ntoskrnl/po/power.c
+@@ -28,6 +28,260 @@ POP_POWER_ACTION PopAction;
+ WORK_QUEUE_ITEM PopShutdownWorkItem;
+ SYSTEM_POWER_CAPABILITIES PopCapabilities;
+ 
++#ifdef _M_AMD64
++#include <phoenix_power.h>
++
++/* Non-waitable Object Manager objects: final deletion retires all counts.
++ * The lock protects membership, counts and aggregates. Never touch user
++ * memory or dereference an object while holding it. */
++typedef struct _POP_REQUEST
++{
++    LIST_ENTRY Link;
++    BOOLEAN Linked;
++    ULONG SessionId;
++    PHX_POWER_SNAPSHOT Snapshot;
++} POP_REQUEST;
++
++static POBJECT_TYPE PopPowerRequestType;
++static KSPIN_LOCK PopRequestLock;
++static LIST_ENTRY PopRequests;
++static ULONG PopRequestObjects;
++static ULONGLONG PopRequestCounts[2];
++
++static VOID NTAPI
++PopDeletePowerRequest(PVOID Object)
++{
++    POP_REQUEST *Request = Object;
++    KIRQL Irql;
++    KeAcquireSpinLock(&PopRequestLock, &Irql);
++    if (Request->Linked)
++    {
++        RemoveEntryList(&Request->Link);
++        --PopRequestObjects;
++        PopRequestCounts[0] -= Request->Snapshot.Counts[0];
++        PopRequestCounts[1] -= Request->Snapshot.Counts[1];
++    }
++    KeReleaseSpinLock(&PopRequestLock, Irql);
++}
++
++static NTSTATUS
++PopPowerRequestInitialize(VOID)
++{
++    OBJECT_TYPE_INITIALIZER Init;
++    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"PowerRequest");
++    KeInitializeSpinLock(&PopRequestLock);
++    InitializeListHead(&PopRequests);
++    RtlZeroMemory(&Init, sizeof(Init));
++    Init.Length = sizeof(Init);
++    Init.PoolType = NonPagedPool;
++    Init.DefaultNonPagedPoolCharge = sizeof(POP_REQUEST);
++    Init.UseDefaultObject = TRUE;
++    Init.InvalidAttributes = OBJ_OPENLINK;
++    Init.ValidAccessMask = PHX_POWER_ALL_ACCESS;
++    Init.GenericMapping.GenericRead = STANDARD_RIGHTS_READ | PHX_POWER_QUERY_ACCESS;
++    Init.GenericMapping.GenericWrite = STANDARD_RIGHTS_WRITE | PHX_POWER_MODIFY_ACCESS;
++    Init.GenericMapping.GenericExecute = STANDARD_RIGHTS_EXECUTE;
++    Init.GenericMapping.GenericAll = PHX_POWER_ALL_ACCESS;
++    Init.DeleteProcedure = PopDeletePowerRequest;
++    return ObCreateObjectType(&Name, &Init, NULL, &PopPowerRequestType);
++}
++
++static NTSTATUS
++PopPowerRequestInformation(
++    POWER_INFORMATION_LEVEL Level, PVOID Input, ULONG InputLength,
++    PVOID Output, ULONG OutputLength, KPROCESSOR_MODE Mode)
++{
++    POP_REQUEST *Request;
++    NTSTATUS Status;
++    KIRQL Irql;
++    HANDLE Handle;
++
++    if (!PopPowerRequestType)
++        return STATUS_NOT_SUPPORTED;
++
++    if (Level == PHX_POWER_CREATE)
++    {
++        PHX_POWER_CREATE_INPUT Capture;
++        ULONG Index;
++        if (InputLength != sizeof(Capture) || !Input ||
++            OutputLength != sizeof(Handle) || !Output)
++            return STATUS_INVALID_PARAMETER;
++        _SEH2_TRY
++        {
++            RtlCopyMemory(&Capture, Input, sizeof(Capture));
++        }
++        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++        {
++            _SEH2_YIELD(return _SEH2_GetExceptionCode());
++        }
++        _SEH2_END;
++        if (Capture.Version != 0 || Capture.Flags != 1 || !Capture.Reason[0])
++            return STATUS_INVALID_PARAMETER;
++        for (Index = 0; Index < PHX_POWER_REASON_MAX; ++Index)
++            if (!Capture.Reason[Index])
++                break;
++        if (Index == PHX_POWER_REASON_MAX)
++            return STATUS_INVALID_PARAMETER;
++        Status = ObCreateObject(Mode, PopPowerRequestType, NULL, Mode, NULL,
++                                sizeof(*Request), 0, 0, (PVOID*)&Request);
++        if (!NT_SUCCESS(Status))
++            return Status;
++        RtlZeroMemory(Request, sizeof(*Request));
++        Request->SessionId = PsGetCurrentProcessSessionId();
++        RtlCopyMemory(Request->Snapshot.Reason, Capture.Reason,
++                      (Index + 1) * sizeof(WCHAR));
++        KeAcquireSpinLock(&PopRequestLock, &Irql);
++        if (PopRequestObjects >= 4096)
++        {
++            KeReleaseSpinLock(&PopRequestLock, Irql);
++            ObDereferenceObject(Request);
++            return STATUS_QUOTA_EXCEEDED;
++        }
++        InsertTailList(&PopRequests, &Request->Link);
++        Request->Linked = TRUE;
++        ++PopRequestObjects;
++        KeReleaseSpinLock(&PopRequestLock, Irql);
++        Status = ObInsertObject(Request, NULL, PHX_POWER_ALL_ACCESS, 0, NULL, &Handle);
++        if (!NT_SUCCESS(Status))
++            return Status;
++        _SEH2_TRY
++        {
++            *(PHANDLE)Output = Handle;
++        }
++        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++        {
++            Status = _SEH2_GetExceptionCode();
++        }
++        _SEH2_END;
++        if (!NT_SUCCESS(Status))
++            NtClose(Handle);
++        return Status;
++    }
++
++    if (Level == PHX_POWER_ACTION)
++    {
++        PHX_POWER_ACTION_INPUT Capture;
++        ULONG *Count;
++        if (!Input || InputLength != sizeof(Capture) || Output || OutputLength)
++            return STATUS_INVALID_PARAMETER;
++        _SEH2_TRY
++        {
++            RtlCopyMemory(&Capture, Input, sizeof(Capture));
++        }
++        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++        {
++            _SEH2_YIELD(return _SEH2_GetExceptionCode());
++        }
++        _SEH2_END;
++        if (Capture.Set > 1 || Capture.Type > 3)
++            return STATUS_INVALID_PARAMETER;
++        if (Capture.Type >= 2)
++            return STATUS_NOT_SUPPORTED;
++        Status = ObReferenceObjectByHandle(Capture.Handle, PHX_POWER_MODIFY_ACCESS,
++                                           PopPowerRequestType, Mode, (PVOID*)&Request, NULL);
++        if (!NT_SUCCESS(Status))
++            return Status;
++        KeAcquireSpinLock(&PopRequestLock, &Irql);
++        Count = &Request->Snapshot.Counts[Capture.Type];
++        if (Capture.Set)
++        {
++            if (*Count == MAXULONG)
++                Status = STATUS_INTEGER_OVERFLOW;
++            else
++            {
++                ++*Count;
++                ++PopRequestCounts[Capture.Type];
++            }
++        }
++        else if (!*Count)
++            Status = STATUS_INVALID_PARAMETER;
++        else
++        {
++            --*Count;
++            --PopRequestCounts[Capture.Type];
++        }
++        KeReleaseSpinLock(&PopRequestLock, Irql);
++        ObDereferenceObject(Request);
++        return Status;
++    }
++
++    if (Level == PHX_POWER_QUERY_OBJECT)
++    {
++        PHX_POWER_SNAPSHOT Snapshot;
++        if (!Input || InputLength != sizeof(Handle) ||
++            !Output || OutputLength < sizeof(Snapshot))
++            return STATUS_INVALID_PARAMETER;
++        _SEH2_TRY
++        {
++            Handle = *(PHANDLE)Input;
++        }
++        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++        {
++            _SEH2_YIELD(return _SEH2_GetExceptionCode());
++        }
++        _SEH2_END;
++        Status = ObReferenceObjectByHandle(Handle, PHX_POWER_QUERY_ACCESS,
++                                           PopPowerRequestType, Mode, (PVOID*)&Request, NULL);
++        if (!NT_SUCCESS(Status))
++            return Status;
++        KeAcquireSpinLock(&PopRequestLock, &Irql);
++        Snapshot = Request->Snapshot;
++        KeReleaseSpinLock(&PopRequestLock, Irql);
++        ObDereferenceObject(Request);
++        _SEH2_TRY
++        {
++            RtlCopyMemory(Output, &Snapshot, sizeof(Snapshot));
++        }
++        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++        {
++            _SEH2_YIELD(return _SEH2_GetExceptionCode());
++        }
++        _SEH2_END;
++        return STATUS_SUCCESS;
++    }
++
++    if (Level == SystemExecutionState || Level == PHX_POWER_QUERY_SESSION)
++    {
++        ULONG State = 0;
++        ULONG SessionId = PsGetCurrentProcessSessionId();
++        PLIST_ENTRY Entry;
++        if (Input || InputLength)
++            return STATUS_INVALID_PARAMETER;
++        if (!Output || OutputLength < sizeof(State))
++            return STATUS_BUFFER_TOO_SMALL;
++        KeAcquireSpinLock(&PopRequestLock, &Irql);
++        if (Level == SystemExecutionState)
++        {
++            if (PopRequestCounts[0]) State |= ES_DISPLAY_REQUIRED;
++            if (PopRequestCounts[1]) State |= ES_SYSTEM_REQUIRED;
++        }
++        else
++        {
++            for (Entry = PopRequests.Flink; Entry != &PopRequests; Entry = Entry->Flink)
++            {
++                Request = CONTAINING_RECORD(Entry, POP_REQUEST, Link);
++                if (Request->SessionId != SessionId)
++                    continue;
++                if (Request->Snapshot.Counts[0]) State |= ES_DISPLAY_REQUIRED;
++                if (Request->Snapshot.Counts[1]) State |= ES_SYSTEM_REQUIRED;
++            }
++        }
++        KeReleaseSpinLock(&PopRequestLock, Irql);
++        _SEH2_TRY
++        {
++            *(PULONG)Output = State;
++        }
++        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++        {
++            _SEH2_YIELD(return _SEH2_GetExceptionCode());
++        }
++        _SEH2_END;
++        return STATUS_SUCCESS;
++    }
++    return STATUS_INVALID_INFO_CLASS;
++}
++#endif /* _M_AMD64 */
++
+ /* PRIVATE FUNCTIONS *********************************************************/
+ 
+ static WORKER_THREAD_ROUTINE PopPassivePowerCall;
+@@ -404,6 +658,11 @@ PoInitSystem(IN ULONG BootPhase)
+     if (BootPhase == 1)
+     {
+         NTSTATUS Status;
++#ifdef _M_AMD64
++        Status = PopPowerRequestInitialize();
++        if (!NT_SUCCESS(Status))
++            return FALSE;
++#endif
+         /* Register power button notification */
+         Status = IoRegisterPlugPlayNotification(EventCategoryDeviceInterfaceChange,
+                                                 PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES,
+@@ -929,6 +1188,16 @@ NtPowerInformation(IN POWER_INFORMATION_LEVEL PowerInformationLevel,
+         _SEH2_END;
+     }
+ 
++#ifdef _M_AMD64
++    if (PowerInformationLevel == PHX_POWER_CREATE ||
++        PowerInformationLevel == PHX_POWER_ACTION ||
++        PowerInformationLevel == PHX_POWER_QUERY_OBJECT ||
++        PowerInformationLevel == PHX_POWER_QUERY_SESSION ||
++        PowerInformationLevel == SystemExecutionState)
++        return PopPowerRequestInformation(PowerInformationLevel, InputBuffer, InputBufferLength,
++                                          OutputBuffer, OutputBufferLength, PreviousMode);
++#endif
++
+     switch (PowerInformationLevel)
+     {
+         case SystemBatteryState:
+diff --git a/sdk/include/reactos/phoenix_power.h b/sdk/include/reactos/phoenix_power.h
+new file mode 100644
+index 00000000..5e520145
+--- /dev/null
++++ b/sdk/include/reactos/phoenix_power.h
+@@ -0,0 +1,29 @@
++/* Phoenix private power-request transport. Not the Windows native ABI. */
++#ifndef _PHOENIX_POWER_H_
++#define _PHOENIX_POWER_H_
++#define PHX_POWER_CREATE ((POWER_INFORMATION_LEVEL)0x50485801)
++#define PHX_POWER_ACTION ((POWER_INFORMATION_LEVEL)0x50485802)
++#define PHX_POWER_QUERY_OBJECT ((POWER_INFORMATION_LEVEL)0x50485803)
++#define PHX_POWER_QUERY_SESSION ((POWER_INFORMATION_LEVEL)0x50485804)
++#define PHX_POWER_REASON_MAX 256
++#define PHX_POWER_QUERY_ACCESS 1
++#define PHX_POWER_MODIFY_ACCESS 2
++#define PHX_POWER_ALL_ACCESS (STANDARD_RIGHTS_REQUIRED | PHX_POWER_QUERY_ACCESS | PHX_POWER_MODIFY_ACCESS)
++typedef struct _PHX_POWER_CREATE_INPUT
++{
++    ULONG Version;
++    ULONG Flags;
++    WCHAR Reason[PHX_POWER_REASON_MAX];
++} PHX_POWER_CREATE_INPUT;
++typedef struct _PHX_POWER_ACTION_INPUT
++{
++    HANDLE Handle;
++    ULONG Type;
++    ULONG Set;
++} PHX_POWER_ACTION_INPUT;
++typedef struct _PHX_POWER_SNAPSHOT
++{
++    ULONG Counts[2];
++    WCHAR Reason[PHX_POWER_REASON_MAX];
++} PHX_POWER_SNAPSHOT;
++#endif

@@ -1,0 +1,49 @@
+Phoenix ReactOS Phase 3J native AMD64 power-request lifecycle
+PASS three Win32 exports and native query
+PASS initial aggregate empty
+PASS initial session empty
+PASS null context rejected
+PASS bad version rejected
+PASS bad flags rejected
+PASS detailed reason explicitly unsupported
+PASS null reason rejected
+PASS empty reason rejected
+PASS unterminated bounded reason rejected
+PASS unreadable context rejected
+PASS unreadable reason rejected
+PASS real request handle created
+PASS reason captured independently
+PASS initial request counts zero
+PASS invalid type rejected
+PASS away mode unsupported
+PASS execution required unsupported
+PASS clear underflow rejected
+PASS display set
+PASS global and session display state
+PASS second display set
+PASS system set
+PASS counts reflect sets
+PASS both aggregate flags
+PASS one clear leaves display set
+PASS independent object
+PASS clearing first leaves other object
+PASS close active second object
+PASS display retired on last close
+PASS stale handle rejected
+PASS wrong object type rejected
+PASS duplicate retains object
+PASS query-only duplicate
+PASS query-only handle can read
+PASS query-only handle cannot modify
+PASS original close retains duplicate state
+PASS duplicate observes shared counts
+PASS 400 balanced concurrent set/clear pairs
+PASS last duplicate close retires system
+PASS short native state output rejected
+PASS unexpected native state input rejected
+PASS child request process launched
+PASS child request visible system-wide
+PASS child exits without explicit close
+PASS process exit retires outstanding request
+SUMMARY pass=46 fail=0 skip=0
+COMPLETE

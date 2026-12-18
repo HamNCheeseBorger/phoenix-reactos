@@ -1,0 +1,7 @@
+kernel32 name-index entries: prior=1291 candidate=1294
+Previous name/index changes: {}
+Added: PowerClearRequest name-index 1293
+Added: PowerCreateRequest name-index 1291
+Added: PowerSetRequest name-index 1292
+PASS: all old export name indices unchanged; exactly three added.
+Both PE export tables have Ordinal Base 1; new actual ordinals: PowerCreateRequest=1292, PowerSetRequest=1293, PowerClearRequest=1294.
