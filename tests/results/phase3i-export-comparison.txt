@@ -1,0 +1,26 @@
+ws2_32.dll AMD64 named exports before: 182 after: 184
+Changed or removed old named ordinals: []
+New named exports and ordinals: [('GetAddrInfoExCancel', 182), ('GetAddrInfoExOverlappedResult', 183)]
+Existing four resolver/free symbols converted from stub to implementation on AMD64:
+GetAddrInfoExA 28 28
+GetAddrInfoExW 29 29
+FreeAddrInfoEx 25 25
+FreeAddrInfoExW 26 26
+Static Brave direct-normal OS missing pairs and references:
+h 8 12
+kernel32.dll GetProcessMitigationPolicy
+kernel32.dll PowerClearRequest
+kernel32.dll PowerCreateRequest
+kernel32.dll PowerSetRequest
+kernel32.dll PrefetchVirtualMemory
+kernel32.dll SetProcessMitigationPolicy
+kernel32.dll WerRegisterRuntimeExceptionModule
+ws2_32.dll GetAddrInfoExCancel
+i 7 11
+kernel32.dll GetProcessMitigationPolicy
+kernel32.dll PowerClearRequest
+kernel32.dll PowerCreateRequest
+kernel32.dll PowerSetRequest
+kernel32.dll PrefetchVirtualMemory
+kernel32.dll SetProcessMitigationPolicy
+kernel32.dll WerRegisterRuntimeExceptionModule

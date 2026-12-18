@@ -1,0 +1,45 @@
+Phoenix ReactOS Phase 3I native AMD64 resolver
+PASS ws2_32 loaded
+INFO export addresses W=000007ffa6003fba A=000007ffa60041c3 freeW=000007ffa60032c9 freeA=000007ffa6003de2 cancel=000007ffa6003e5a result=000007ffa6003f48
+PASS six callable exports
+PASS startup required
+PASS WSAStartup
+PASS IPv4 numeric result
+PASS IPv4 canonical name
+PASS IPv6 numeric result
+PASS dual-family localhost
+PASS dual-family wildcard
+PASS ANSI synchronous IPv4
+PASS ANSI canonical encoding
+PASS invalid numeric host rejected
+PASS port overflow rejected
+PASS provider GUID unsupported
+PASS unsupported namespace rejected
+PASS unsupported flags rejected
+PASS invalid input returns WSAEFAULT
+PASS null overlapped result rejected
+PASS null cancellation handle rejected
+PASS synchronous zero deadline
+PASS synchronous finite deadline
+PASS event submission pending
+PASS event terminal signal
+PASS event terminal data
+PASS completed token rejected
+PASS callback submission pending
+PASS callback terminal signal
+PASS callback terminal data
+PASS callback exactly once
+PASS async zero deadline pending
+PASS async zero deadline terminal
+PASS expired token rejected
+PASS independent submissions
+PASS first captured inputs
+PASS second independent inputs
+INFO cancellation wins=32 completion wins=0
+PASS cancellation wins observed
+PASS one valid terminal race outcome each
+PASS stale tokens never affect newer operation
+PASS no late result or status overwrite
+PASS WSACleanup
+SUMMARY pass=40 fail=0
+COMPLETE

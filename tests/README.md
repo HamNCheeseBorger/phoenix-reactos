@@ -22,7 +22,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 
 ## Phase 3 native AMD64 behavior tests
 
-| Source | Guest report | Expected checks at the 3H checkpoint |
+| Source | Guest report | Expected checks at the 3I checkpoint |
 |---|---|---:|
 | [phase3a-regression.c](phase3a-regression.c) | PHX3A.TXT | 24 |
 | [phase3b-regression.c](phase3b-regression.c) | PHX3B.TXT | 26 |
@@ -32,6 +32,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 | [phase3f-regression.c](phase3f-regression.c) | PHX3F.TXT | 53 |
 | [phase3g-regression.c](phase3g-regression.c) | PHX3G.TXT | 68 |
 | [phase3h-regression.c](phase3h-regression.c) | PHX3H.TXT | 89 |
+| [phase3i-regression.c](phase3i-regression.c) | PHX3I.TXT | 40 |
 
 The later suites are separate native PE32+ programs. Compile older suites using the project-local `x86_64-w64-mingw32-gcc -O2 -Wall -static` convention and put them on a freshly created FAT12 test floppy. For example, from the harness root:
 
@@ -85,3 +86,13 @@ cmd /k a:\phx3h.exe a:\phx3h.txt
 ```
 
 Wait for SUMMARY and COMPLETE, eject/stop and use mcopy to extract PHX3H.TXT. Test grammar, exact byte/character sizing, buffer canaries, current unpackaged process, empty enumeration, missing package path and page-boundary/inaccessible input. Results: [89 new](results/phase3h-regression.txt), [264 prior reruns](results/phase3h-earlier-regression.txt), [NX rerun](results/phase3h-nx-rerun.txt), [export comparison](results/phase3h-export-comparison.txt). No AppX package installation or real-browser use is tested. [Phase report](../docs/phase3h.md).
+
+## Phase 3I: extended Winsock resolver lifecycle
+
+Run `bash tests/fixtures/phase3i/build.sh`; explicitly rebuild ws2_32 before staging the LiveCD. Attach the generated floppy at boot of an isolated diskless VM with `-nic none`. Run:
+
+```text
+cmd /k a:\phx3i.exe a:\phx3i.txt
+```
+
+Wait for COMPLETE, eject/quit the guest and extract PHX3I.TXT. The native AMD64 fixture checks six symbols, IPv4/IPv6/local results, event/callback completion, deadline and cancellation races, stale tokens and copied inputs. It does not perform external DNS. [40 new](results/phase3i-regression.txt), [353 earlier](results/phase3i-earlier-regression.txt), [NX rerun](results/phase3i-nx-rerun.txt), [export comparison](results/phase3i-export-comparison.txt), [phase report](../docs/phase3i.md).

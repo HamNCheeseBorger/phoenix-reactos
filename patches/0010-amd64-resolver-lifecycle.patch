@@ -1,0 +1,942 @@
+diff --git a/dll/win32/ws2_32/CMakeLists.txt b/dll/win32/ws2_32/CMakeLists.txt
+index 829294e7..38920ad2 100644
+--- a/dll/win32/ws2_32/CMakeLists.txt
++++ b/dll/win32/ws2_32/CMakeLists.txt
+@@ -9,6 +9,7 @@ include_directories(
+ list(APPEND SOURCE
+     src/addrconv.c
+     src/addrinfo.c
++    src/addrinfoex.c
+     src/async.c
+     src/bhook.c
+     src/dcatalog.c
+diff --git a/dll/win32/ws2_32/src/addrinfoex.c b/dll/win32/ws2_32/src/addrinfoex.c
+new file mode 100644
+index 00000000..42c862e1
+--- /dev/null
++++ b/dll/win32/ws2_32/src/addrinfoex.c
+@@ -0,0 +1,781 @@
++/*
++ * PROJECT: ReactOS WinSock 2 API
++ * LICENSE: GPL-2.0-or-later (see COPYING)
++ * PURPOSE: Native AMD64 extended address resolution and cancellable lifecycle.
++ *
++ * Numeric/local addresses are generated directly; ordinary IPv4 hostnames
++ * go through the existing namespace catalog. No provider cancellation is
++ * promised: cancellation/timeout terminates the caller-visible operation
++ * immediately, while a blocking legacy provider can finish privately.
++ */
++#if defined(_M_AMD64) && DLL_EXPORT_VERSION >= 0x600
++#undef _WIN32_WINNT
++#define _WIN32_WINNT 0x0600
++#endif
++#include <ws2_32.h>
++#include <ws2tcpip.h>
++
++#if defined(_M_AMD64) && DLL_EXPORT_VERSION >= 0x600
++
++#undef FreeAddrInfoEx
++
++#define EX_TEXT_MAX 255
++#define EX_MAX_REQUESTS 64
++#define EX_MAX_ADDRESSES 256
++#define EX_SUPPORTED_FLAGS (AI_PASSIVE | AI_CANONNAME | AI_NUMERICHOST | AI_NUMERICSERV)
++
++typedef struct _EX_INPUT
++{
++    WCHAR Node[EX_TEXT_MAX + 1], Service[EX_TEXT_MAX + 1];
++    BOOL HasNode, HasService;
++    INT Family, Type, Protocol, Flags;
++    DWORD Namespace;
++} EX_INPUT;
++
++typedef struct _EX_REQUEST
++{
++    struct _EX_REQUEST *Next;
++    volatile LONG Refs;
++    EX_INPUT Input;
++    HANDLE Token, Start, Done, Event;
++    LPOVERLAPPED Ov;
++    PADDRINFOEXW *Output;
++    LPLOOKUPSERVICE_COMPLETION_ROUTINE Callback;
++    DWORD Started, Timeout;
++    BOOL Listed, Abort, Timed, StartupHeld;
++} EX_REQUEST;
++
++/* Protect publication, non-recycled handle lookup, and terminal ownership.
++ * Never call a provider or user callback with this lock held. */
++static RTL_SRWLOCK ExLock = {0};
++static EX_REQUEST *ExRequests;
++static ULONG_PTR ExSerial;
++static volatile LONG ExOutstanding;
++
++PHOSTENT WSAAPI WsGetHostByNameInNamespace(PCSTR Name, DWORD Namespace);
++
++static INT ExError(INT Error)
++{
++    WSASetLastError(Error);
++    return Error;
++}
++
++static INT ExCaptureW(PCWSTR Text, PWSTR Copy)
++{
++    UINT i;
++    if (!Text) { Copy[0] = 0; return 0; }
++    _SEH2_TRY
++    {
++        for (i = 0; i <= EX_TEXT_MAX; ++i)
++        {
++            Copy[i] = Text[i];
++            if (!Copy[i]) _SEH2_YIELD(return 0);
++        }
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return WSAEFAULT);
++    }
++    _SEH2_END;
++    return WSAEINVAL;
++}
++
++static INT ExCaptureA(PCSTR Text, PWSTR Copy)
++{
++    CHAR Local[EX_TEXT_MAX + 1];
++    UINT i;
++    if (!Text) { Copy[0] = 0; return 0; }
++    _SEH2_TRY
++    {
++        for (i = 0; i <= EX_TEXT_MAX; ++i)
++        {
++            Local[i] = Text[i];
++            if (!Local[i]) break;
++        }
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return WSAEFAULT);
++    }
++    _SEH2_END;
++    if (i > EX_TEXT_MAX) return WSAEINVAL;
++    if (!MultiByteToWideChar(CP_ACP, 0, Local, -1, Copy, EX_TEXT_MAX + 1))
++        return WSAEINVAL;
++    return 0;
++}
++
++/* Copy only the input fields. The A/W types have the same ABI layout,
++ * but read each through its own declared type. */
++static INT ExCaptureInput(EX_INPUT *In, PVOID Node, PVOID Service, DWORD Namespace,
++                          LPGUID Provider, const VOID *Hints, BOOL Ansi)
++{
++    INT Error;
++    ZeroMemory(In, sizeof(*In));
++    In->HasNode = Node != NULL;
++    In->HasService = Service != NULL;
++    In->Namespace = Namespace;
++    if (Provider || (Namespace != NS_ALL && Namespace != NS_DNS))
++        return WSAEOPNOTSUPP;
++    if (!Node && !Service) return WSAHOST_NOT_FOUND;
++    Error = Ansi ? ExCaptureA(Node, In->Node) : ExCaptureW(Node, In->Node);
++    if (Error) return Error;
++    Error = Ansi ? ExCaptureA(Service, In->Service) : ExCaptureW(Service, In->Service);
++    if (Error) return Error;
++
++    if (Hints)
++    {
++        BOOL Reserved;
++        _SEH2_TRY
++        {
++            if (Ansi)
++            {
++                const ADDRINFOEXA *H = Hints;
++                ADDRINFOEXA Local = *H;
++                In->Family = Local.ai_family; In->Type = Local.ai_socktype;
++                In->Protocol = Local.ai_protocol; In->Flags = Local.ai_flags;
++                Reserved = Local.ai_addrlen || Local.ai_canonname || Local.ai_addr ||
++                           Local.ai_next || Local.ai_blob || Local.ai_bloblen || Local.ai_provider;
++            }
++            else
++            {
++                const ADDRINFOEXW *H = Hints;
++                ADDRINFOEXW Local = *H;
++                In->Family = Local.ai_family; In->Type = Local.ai_socktype;
++                In->Protocol = Local.ai_protocol; In->Flags = Local.ai_flags;
++                Reserved = Local.ai_addrlen || Local.ai_canonname || Local.ai_addr ||
++                           Local.ai_next || Local.ai_blob || Local.ai_bloblen || Local.ai_provider;
++            }
++        }
++        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++        {
++            _SEH2_YIELD(return WSAEFAULT);
++        }
++        _SEH2_END;
++        if (Reserved) return WSANO_RECOVERY;
++    }
++    if (In->Flags & ~EX_SUPPORTED_FLAGS) return WSAEINVAL;
++    if ((In->Flags & AI_CANONNAME) && !Node) return WSANO_RECOVERY;
++    if (In->Family != AF_UNSPEC && In->Family != AF_INET && In->Family != AF_INET6)
++        return WSAEAFNOSUPPORT;
++    if (In->Type != 0 && In->Type != SOCK_STREAM && In->Type != SOCK_DGRAM)
++        return WSAESOCKTNOSUPPORT;
++    if (In->Protocol && In->Protocol != IPPROTO_TCP && In->Protocol != IPPROTO_UDP)
++        return WSAEPROTONOSUPPORT;
++    if ((In->Type == SOCK_STREAM && In->Protocol == IPPROTO_UDP) ||
++        (In->Type == SOCK_DGRAM && In->Protocol == IPPROTO_TCP))
++        return WSAEPROTOTYPE;
++    return 0;
++}
++
++VOID WSAAPI FreeAddrInfoExW(PADDRINFOEXW Info)
++{
++    while (Info)
++    {
++        PADDRINFOEXW Next = Info->ai_next;
++        if (Info->ai_canonname) HeapFree(WsSockHeap, 0, Info->ai_canonname);
++        if (Info->ai_addr) HeapFree(WsSockHeap, 0, Info->ai_addr);
++        HeapFree(WsSockHeap, 0, Info);
++        Info = Next;
++    }
++}
++
++VOID WSAAPI FreeAddrInfoEx(PADDRINFOEXA Info)
++{
++    while (Info)
++    {
++        PADDRINFOEXA Next = Info->ai_next;
++        if (Info->ai_canonname) HeapFree(WsSockHeap, 0, Info->ai_canonname);
++        if (Info->ai_addr) HeapFree(WsSockHeap, 0, Info->ai_addr);
++        HeapFree(WsSockHeap, 0, Info);
++        Info = Next;
++    }
++}
++
++typedef struct _EX_SERVICE { INT Type, Protocol; USHORT Port; } EX_SERVICE;
++
++static BOOL ExAscii(PCWSTR Source, PCHAR Dest)
++{
++    UINT i;
++    for (i = 0; i <= EX_TEXT_MAX; ++i)
++    {
++        WCHAR c = Source[i];
++        if (c > 127) return FALSE;
++        Dest[i] = (CHAR)c;
++        if (!c) return TRUE;
++    }
++    return FALSE;
++}
++
++/* Reject malformed or overflowing ports, not silently truncate to USHORT. */
++static INT ExServices(const EX_INPUT *In, EX_SERVICE Services[2], UINT *Count)
++{
++    DWORD Port = 0;
++    BOOL Numeric = TRUE;
++    UINT i;
++    CHAR Name[EX_TEXT_MAX + 1];
++    INT t;
++    *Count = 0;
++    if (In->HasService)
++    {
++        if (!In->Service[0]) return WSATYPE_NOT_FOUND;
++        for (i = 0; In->Service[i]; ++i)
++        {
++            WCHAR c = In->Service[i];
++            if (c < L'0' || c > L'9') { Numeric = FALSE; break; }
++            Port = Port * 10 + c - L'0';
++            if (Port > 65535) return WSATYPE_NOT_FOUND;
++        }
++        if (!Numeric)
++        {
++            if ((In->Flags & AI_NUMERICSERV) || !ExAscii(In->Service, Name))
++                return WSATYPE_NOT_FOUND;
++        }
++    }
++    for (t = SOCK_STREAM; t <= SOCK_DGRAM; ++t)
++    {
++        INT Proto = t == SOCK_STREAM ? IPPROTO_TCP : IPPROTO_UDP;
++        USHORT NetworkPort;
++        if ((In->Type && In->Type != t) || (In->Protocol && In->Protocol != Proto)) continue;
++        if (Numeric) NetworkPort = htons((USHORT)Port);
++        else
++        {
++            PSERVENT Entry = getservbyname(Name, t == SOCK_STREAM ? "tcp" : "udp");
++            if (!Entry) continue;
++            NetworkPort = Entry->s_port;
++        }
++        Services[*Count].Type = t;
++        Services[*Count].Protocol = Proto;
++        Services[*Count].Port = NetworkPort;
++        ++*Count;
++    }
++    return *Count ? 0 : WSATYPE_NOT_FOUND;
++}
++
++static INT ExAppend(PADDRINFOEXW **Tail, INT Family, const void *Address,
++                    const EX_SERVICE *Services, UINT Count, INT Flags)
++{
++    UINT i;
++    for (i = 0; i < Count; ++i)
++    {
++        PADDRINFOEXW R = HeapAlloc(WsSockHeap, HEAP_ZERO_MEMORY, sizeof(*R));
++        if (!R) return WSA_NOT_ENOUGH_MEMORY;
++        R->ai_family = Family;
++        R->ai_socktype = Services[i].Type;
++        R->ai_protocol = Services[i].Protocol;
++        R->ai_flags = Flags;
++        R->ai_addrlen = Family == AF_INET ? sizeof(SOCKADDR_IN) : sizeof(SOCKADDR_IN6);
++        R->ai_addr = HeapAlloc(WsSockHeap, HEAP_ZERO_MEMORY, R->ai_addrlen);
++        if (!R->ai_addr)
++        {
++            HeapFree(WsSockHeap, 0, R);
++            return WSA_NOT_ENOUGH_MEMORY;
++        }
++        if (Family == AF_INET)
++        {
++            PSOCKADDR_IN A = (PSOCKADDR_IN)R->ai_addr;
++            A->sin_family = AF_INET;
++            A->sin_port = Services[i].Port;
++            RtlCopyMemory(&A->sin_addr, Address, sizeof(IN_ADDR));
++        }
++        else
++        {
++            PSOCKADDR_IN6 A = (PSOCKADDR_IN6)R->ai_addr;
++            A->sin6_family = AF_INET6;
++            A->sin6_port = Services[i].Port;
++            RtlCopyMemory(&A->sin6_addr, Address, sizeof(IN6_ADDR));
++        }
++        **Tail = R;
++        *Tail = &R->ai_next;
++    }
++    return 0;
++}
++
++static INT ExResolve(const EX_INPUT *In, PADDRINFOEXW *Result)
++{
++    EX_SERVICE Services[2];
++    UINT Count, i;
++    IN_ADDR V4;
++    IN6_ADDR V6;
++    PADDRINFOEXW First = NULL, *Tail = &First;
++    WCHAR Canon[EX_TEXT_MAX + 1];
++    CHAR Host[EX_TEXT_MAX + 1];
++    INT Error = ExServices(In, Services, &Count);
++    BOOL Local = In->HasNode && !lstrcmpiW(In->Node, L"localhost");
++    *Result = NULL;
++    if (Error) return Error;
++    Canon[0] = 0;
++    if (In->HasNode && !In->Node[0]) return WSAEOPNOTSUPP;
++    if (!In->HasNode || (Local && !(In->Flags & AI_NUMERICHOST)))
++    {
++        BOOL Any = !In->HasNode && (In->Flags & AI_PASSIVE);
++        V4.s_addr = htonl(Any ? INADDR_ANY : INADDR_LOOPBACK);
++        ZeroMemory(&V6, sizeof(V6));
++        if (!Any) V6.u.Byte[15] = 1;
++        if (In->Family != AF_INET)
++            Error = ExAppend(&Tail, AF_INET6, &V6, Services, Count, In->Flags);
++        if (!Error && In->Family != AF_INET6)
++            Error = ExAppend(&Tail, AF_INET, &V4, Services, Count, In->Flags);
++        if (Local) lstrcpyW(Canon, L"localhost");
++    }
++    else if (InetPtonW(AF_INET, In->Node, &V4) == 1)
++    {
++        if (In->Family == AF_INET6) return WSAEAFNOSUPPORT;
++        Error = ExAppend(&Tail, AF_INET, &V4, Services, Count, In->Flags | AI_NUMERICHOST);
++        lstrcpyW(Canon, In->Node);
++    }
++    else if (InetPtonW(AF_INET6, In->Node, &V6) == 1)
++    {
++        if (In->Family == AF_INET) return WSAEAFNOSUPPORT;
++        Error = ExAppend(&Tail, AF_INET6, &V6, Services, Count, In->Flags | AI_NUMERICHOST);
++        lstrcpyW(Canon, In->Node);
++    }
++    else
++    {
++        PHOSTENT H;
++        if (In->Flags & AI_NUMERICHOST) return WSAHOST_NOT_FOUND;
++        /* Do not pretend IPv6 DNS, IDN, or scope-qualified name support. */
++        if (In->Family == AF_INET6 || !ExAscii(In->Node, Host) || strchr(Host, ':'))
++            return WSAEOPNOTSUPP;
++        H = WsGetHostByNameInNamespace(Host, In->Namespace);
++        if (!H) { Error = WSAGetLastError(); return Error ? Error : WSAHOST_NOT_FOUND; }
++        if (H->h_addrtype != AF_INET || H->h_length != sizeof(IN_ADDR) || !H->h_addr_list)
++            return WSANO_RECOVERY;
++        for (i = 0; i < EX_MAX_ADDRESSES && H->h_addr_list[i] && !Error; ++i)
++            Error = ExAppend(&Tail, AF_INET, H->h_addr_list[i], Services, Count, In->Flags);
++        if (!Error && i == EX_MAX_ADDRESSES && H->h_addr_list[i]) Error = WSAENOBUFS;
++        if (!Error && !First) Error = WSAHOST_NOT_FOUND;
++        if (!Error && H->h_name && (In->Flags & AI_CANONNAME))
++        {
++            if (!MultiByteToWideChar(CP_ACP, 0, H->h_name, -1, Canon, ARRAYSIZE(Canon)))
++                Canon[0] = 0; /* documented optional canonical name */
++        }
++    }
++    if (!Error && First && Canon[0] && (In->Flags & AI_CANONNAME))
++    {
++        SIZE_T Bytes = (lstrlenW(Canon) + 1) * sizeof(WCHAR);
++        First->ai_canonname = HeapAlloc(WsSockHeap, 0, Bytes);
++        if (!First->ai_canonname) Error = WSA_NOT_ENOUGH_MEMORY;
++        else RtlCopyMemory(First->ai_canonname, Canon, Bytes);
++    }
++    if (Error) FreeAddrInfoExW(First);
++    else *Result = First;
++    return Error;
++}
++
++static VOID ExRelease(EX_REQUEST *R)
++{
++    if (InterlockedDecrement(&R->Refs)) return;
++    if (R->Event) CloseHandle(R->Event);
++    if (R->Start) CloseHandle(R->Start);
++    if (R->Done) CloseHandle(R->Done);
++    if (R->StartupHeld) WSACleanup();
++    HeapFree(WsSockHeap, 0, R);
++    InterlockedDecrement(&ExOutstanding);
++}
++
++/*
++ * Exactly one winner removes a live token and writes the caller's buffers.
++ * A losing worker only frees its PRIVATE result. After terminal publication
++ * no code accesses the caller's result or OVERLAPPED memory again.
++ */
++static BOOL ExFinish(EX_REQUEST *R, INT Error, PADDRINFOEXW Result)
++{
++    EX_REQUEST **Link;
++    LPOVERLAPPED Ov;
++    LPLOOKUPSERVICE_COMPLETION_ROUTINE Callback;
++    HANDLE Event;
++    BOOL Published = FALSE;
++
++    RtlAcquireSRWLockExclusive(&ExLock);
++    if (!R->Listed)
++    {
++        RtlReleaseSRWLockExclusive(&ExLock);
++        FreeAddrInfoExW(Result);
++        return FALSE;
++    }
++    for (Link = &ExRequests; *Link != R; Link = &(*Link)->Next) {}
++    *Link = R->Next;
++    R->Listed = FALSE;
++    Ov = R->Ov; Callback = R->Callback; Event = R->Event;
++
++    _SEH2_TRY
++    {
++        *R->Output = Error ? NULL : Result;
++        Published = !Error;
++        Ov->Pointer = R->Output;
++        Ov->InternalHigh = 0;
++        InterlockedExchangePointer((PVOID volatile *)&Ov->Internal, (PVOID)(ULONG_PTR)Error);
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        /* Caller violated buffer lifetime. Never free a published result. */
++        Error = WSAEFAULT;
++    }
++    _SEH2_END;
++    RtlReleaseSRWLockExclusive(&ExLock);
++
++    if (!Published) FreeAddrInfoExW(Result);
++    SetEvent(R->Done);
++    if (Event) SetEvent(Event);
++    else if (Callback) Callback(Error, 0, Ov);
++    return TRUE;
++}
++
++/* Each background thread owns a request reference and a DLL loader reference
++ * until FreeLibraryAndExitThread, including when the caller unloads ws2_32. */
++static DWORD WINAPI ExWorker(PVOID Context)
++{
++    EX_REQUEST *R = Context;
++    HMODULE Module = WsDllHandle;
++    PADDRINFOEXW Result = NULL;
++    BOOL Live;
++    INT Error;
++    WaitForSingleObject(R->Start, INFINITE);
++    RtlAcquireSRWLockExclusive(&ExLock);
++    Live = R->Listed;
++    RtlReleaseSRWLockExclusive(&ExLock);
++    if (Live)
++    {
++        if (R->Timed && GetTickCount() - R->Started >= R->Timeout)
++            Error = WSAETIMEDOUT;
++        else
++            Error = ExResolve(&R->Input, &Result);
++        if (R->Timed && GetTickCount() - R->Started >= R->Timeout)
++            Error = WSAETIMEDOUT;
++        ExFinish(R, Error, Result);
++    }
++    ExRelease(R);
++    FreeLibraryAndExitThread(Module, 0);
++    return 0;
++}
++
++static DWORD WINAPI ExTimer(PVOID Context)
++{
++    EX_REQUEST *R = Context;
++    HMODULE Module = WsDllHandle;
++    DWORD Elapsed, Wait;
++    WaitForSingleObject(R->Start, INFINITE);
++    if (!R->Abort)
++    {
++        Elapsed = GetTickCount() - R->Started;
++        Wait = Elapsed >= R->Timeout ? 0 : R->Timeout - Elapsed;
++        if (WaitForSingleObject(R->Done, Wait) == WAIT_TIMEOUT)
++            ExFinish(R, WSAETIMEDOUT, NULL);
++    }
++    ExRelease(R);
++    FreeLibraryAndExitThread(Module, 0);
++    return 0;
++}
++
++static BOOL ExStartThread(EX_REQUEST *R, LPTHREAD_START_ROUTINE Routine)
++{
++    HMODULE Module;
++    HANDLE Thread;
++    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (PCWSTR)Routine, &Module))
++        return FALSE;
++    InterlockedIncrement(&R->Refs);
++    Thread = CreateThread(NULL, 0, Routine, R, 0, NULL);
++    if (!Thread)
++    {
++        ExRelease(R);
++        FreeLibrary(Module);
++        return FALSE;
++    }
++    CloseHandle(Thread);
++    return TRUE;
++}
++
++static INT ExReadTimeout(const struct timeval *Timeout, DWORD *Millis)
++{
++    struct timeval T;
++    ULONGLONG Total;
++    _SEH2_TRY
++    {
++        T = *Timeout;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return WSAEFAULT);
++    }
++    _SEH2_END;
++    if (T.tv_sec < 0 || T.tv_usec < 0 || T.tv_usec >= 1000000) return WSAEINVAL;
++    Total = (ULONGLONG)T.tv_sec * 1000 + (T.tv_usec + 999) / 1000;
++    if (Total > 0x7fffffff) return WSAEINVAL;
++    *Millis = (DWORD)Total;
++    return 0;
++}
++
++static INT ExSubmit(const EX_INPUT *Input, PADDRINFOEXW *Output,
++                    const struct timeval *Timeout, LPOVERLAPPED Ov,
++                    LPLOOKUPSERVICE_COMPLETION_ROUTINE Callback, LPHANDLE NameHandle)
++{
++    EX_REQUEST *R, *Other;
++    HANDLE Event = NULL, Impersonation;
++    WSADATA Data;
++    INT Error = WSAENOBUFS;
++    DWORD Millis = 0;
++
++    if (!Ov || !Output || ((ULONG_PTR)Ov & (sizeof(PVOID) - 1))) return WSAEINVAL;
++    if (Timeout && (Error = ExReadTimeout(Timeout, &Millis))) return Error;
++    /* A worker must not silently discard a service's impersonation context. */
++    if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &Impersonation))
++    {
++        CloseHandle(Impersonation);
++        return WSAEOPNOTSUPP;
++    }
++    if (GetLastError() != ERROR_NO_TOKEN) return WSAEACCES;
++    _SEH2_TRY
++    {
++        Event = Ov->hEvent;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return WSAEFAULT);
++    }
++    _SEH2_END;
++    if ((!Event && !Callback) || (Event && Callback)) return WSAEINVAL;
++
++    if (InterlockedIncrement(&ExOutstanding) > EX_MAX_REQUESTS)
++    {
++        InterlockedDecrement(&ExOutstanding);
++        return WSAENOBUFS;
++    }
++    R = HeapAlloc(WsSockHeap, HEAP_ZERO_MEMORY, sizeof(*R));
++    if (!R) { InterlockedDecrement(&ExOutstanding); return WSA_NOT_ENOUGH_MEMORY; }
++    R->Refs = 1; R->Input = *Input; R->Output = Output; R->Ov = Ov;
++    R->Callback = Callback; R->Timed = Timeout != NULL; R->Timeout = Millis;
++    Error = WSAStartup(MAKEWORD(2, 2), &Data);
++    if (Error) goto Fail;
++    R->StartupHeld = TRUE;
++    Error = WSAENOBUFS;
++    R->Start = CreateEventW(NULL, TRUE, FALSE, NULL);
++    R->Done = CreateEventW(NULL, TRUE, FALSE, NULL);
++    if (!R->Start || !R->Done) goto Fail;
++    if (Event && !DuplicateHandle(GetCurrentProcess(), Event, GetCurrentProcess(),
++                                  &R->Event, EVENT_MODIFY_STATE, FALSE, 0))
++    {
++        Error = WSA_INVALID_HANDLE;
++        goto Fail;
++    }
++
++    /* Start gated threads first so any allocation/start failure cannot
++     * publish a live token or spuriously notify the caller. */
++    if (!ExStartThread(R, ExWorker)) goto Fail;
++    if (R->Timed && !ExStartThread(R, ExTimer)) goto Fail;
++
++    RtlAcquireSRWLockExclusive(&ExLock);
++    for (Other = ExRequests; Other; Other = Other->Next)
++        if (Other->Ov == Ov || Other->Output == Output) break;
++    if (Other)
++    {
++        RtlReleaseSRWLockExclusive(&ExLock);
++        Error = WSAEINVAL;
++        goto Fail;
++    }
++    if (ExSerial == (ULONG_PTR)-2)
++    {
++        RtlReleaseSRWLockExclusive(&ExLock);
++        goto Fail;
++    }
++    if (R->Event && !ResetEvent(R->Event))
++    {
++        RtlReleaseSRWLockExclusive(&ExLock);
++        Error = WSA_INVALID_HANDLE;
++        goto Fail;
++    }
++    R->Token = (HANDLE)++ExSerial;
++    Error = 0;
++    _SEH2_TRY
++    {
++        *Output = NULL;
++        if (NameHandle) *NameHandle = R->Token;
++        Ov->Pointer = Output;
++        Ov->InternalHigh = 0;
++        InterlockedExchangePointer((PVOID volatile *)&Ov->Internal, (PVOID)(ULONG_PTR)WSAEINPROGRESS);
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        Error = WSAEFAULT;
++    }
++    _SEH2_END;
++    if (!Error)
++    {
++        R->Started = GetTickCount();
++        R->Listed = TRUE;
++        R->Next = ExRequests;
++        ExRequests = R;
++    }
++    RtlReleaseSRWLockExclusive(&ExLock);
++    if (Error) goto Fail;
++    SetEvent(R->Start);
++    ExRelease(R);
++    return WSA_IO_PENDING;
++
++Fail:
++    R->Abort = TRUE;
++    if (R->Start) SetEvent(R->Start);
++    ExRelease(R);
++    return Error;
++}
++
++INT WSAAPI GetAddrInfoExCancel(LPHANDLE Handle)
++{
++    HANDLE Token;
++    EX_REQUEST *R;
++    BOOL Won;
++    if (!Handle) return ExError(WSA_INVALID_HANDLE);
++    _SEH2_TRY
++    {
++        Token = *Handle;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return ExError(WSA_INVALID_HANDLE));
++    }
++    _SEH2_END;
++    RtlAcquireSRWLockExclusive(&ExLock);
++    for (R = ExRequests; R && R->Token != Token; R = R->Next) {}
++    if (R) InterlockedIncrement(&R->Refs);
++    RtlReleaseSRWLockExclusive(&ExLock);
++    if (!R) return ExError(WSA_INVALID_HANDLE);
++    Won = ExFinish(R, WSA_E_CANCELLED, NULL);
++    ExRelease(R);
++    return ExError(Won ? 0 : WSA_INVALID_HANDLE);
++}
++
++INT WSAAPI GetAddrInfoExOverlappedResult(LPOVERLAPPED Ov)
++{
++    INT Error;
++    if (!Ov) return ExError(WSAEINVAL);
++    _SEH2_TRY
++    {
++        Error = (INT)*(volatile ULONG_PTR *)&Ov->Internal;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return ExError(WSAEFAULT));
++    }
++    _SEH2_END;
++    return ExError(Error);
++}
++
++static INT ExSyncW(const EX_INPUT *Input, PADDRINFOEXW *Output)
++{
++    PADDRINFOEXW R = NULL;
++    INT Error;
++    if (!Output) return WSAEFAULT;
++    _SEH2_TRY
++    {
++        *Output = NULL;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return WSAEFAULT);
++    }
++    _SEH2_END;
++    Error = ExResolve(Input, &R);
++    if (Error) return Error;
++    _SEH2_TRY
++    {
++        *Output = R;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        Error = WSAEFAULT;
++    }
++    _SEH2_END;
++    if (Error) FreeAddrInfoExW(R);
++    return Error;
++}
++
++INT WSAAPI GetAddrInfoExW(PCWSTR Node, PCWSTR Service, DWORD Namespace, LPGUID Provider,
++                        const ADDRINFOEXW *Hints, PADDRINFOEXW *Output,
++                        struct timeval *Timeout, LPOVERLAPPED Ov,
++                        LPLOOKUPSERVICE_COMPLETION_ROUTINE Callback, LPHANDLE NameHandle)
++{
++    EX_INPUT Input;
++    INT Error = WsQuickProlog();
++    if (Error) return ExError(Error);
++    if (!Output) return ExError(WSAEFAULT);
++    Error = ExCaptureInput(&Input, (PVOID)Node, (PVOID)Service, Namespace, Provider, Hints, FALSE);
++    if (Error) return ExError(Error);
++    if (Ov) return ExError(ExSubmit(&Input, Output, Timeout, Ov, Callback, NameHandle));
++    if (Callback || NameHandle) return ExError(WSAEINVAL);
++    if (Timeout)
++    {
++        /* A synchronous deadline uses the same asynchronous terminal state,
++         * so a late provider cannot touch this stack once we return. */
++        OVERLAPPED Local = {0};
++        Local.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
++        if (!Local.hEvent) return ExError(WSAENOBUFS);
++        Error = ExSubmit(&Input, Output, Timeout, &Local, NULL, NULL);
++        if (Error == WSA_IO_PENDING)
++        {
++            WaitForSingleObject(Local.hEvent, INFINITE);
++            Error = GetAddrInfoExOverlappedResult(&Local);
++        }
++        CloseHandle(Local.hEvent);
++        return ExError(Error);
++    }
++    return ExError(ExSyncW(&Input, Output));
++}
++
++INT WSAAPI GetAddrInfoExA(PCSTR Node, PCSTR Service, DWORD Namespace, LPGUID Provider,
++                        const ADDRINFOEXA *Hints, PADDRINFOEXA *Output,
++                        struct timeval *Timeout, LPOVERLAPPED Ov,
++                        LPLOOKUPSERVICE_COMPLETION_ROUTINE Callback, LPHANDLE NameHandle)
++{
++    EX_INPUT Input;
++    PADDRINFOEXW W = NULL, P;
++    INT Error = WsQuickProlog();
++    if (Error) return ExError(Error);
++    /* Native ANSI contract reserves the asynchronous arguments. */
++    if (Timeout || Ov || Callback || NameHandle) return ExError(WSAEINVAL);
++    if (!Output) return ExError(WSAEFAULT);
++    _SEH2_TRY
++    {
++        *Output = NULL;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return ExError(WSAEFAULT));
++    }
++    _SEH2_END;
++    Error = ExCaptureInput(&Input, (PVOID)Node, (PVOID)Service, Namespace, Provider, Hints, TRUE);
++    if (Error) return ExError(Error);
++    Error = ExResolve(&Input, &W);
++    if (Error) return ExError(Error);
++    /* A and W layouts are identical except for pointed-to string encoding. */
++    C_ASSERT(sizeof(ADDRINFOEXA) == sizeof(ADDRINFOEXW));
++    C_ASSERT(FIELD_OFFSET(ADDRINFOEXA, ai_next) == FIELD_OFFSET(ADDRINFOEXW, ai_next));
++    for (P = W; P; P = P->ai_next)
++    {
++        if (P->ai_canonname)
++        {
++            INT Bytes = WideCharToMultiByte(CP_ACP, 0, P->ai_canonname, -1, NULL, 0, NULL, NULL);
++            PCHAR Ansi = Bytes ? HeapAlloc(WsSockHeap, 0, Bytes) : NULL;
++            if (!Ansi) { Error = WSA_NOT_ENOUGH_MEMORY; break; }
++            if (!WideCharToMultiByte(CP_ACP, 0, P->ai_canonname, -1, Ansi, Bytes, NULL, NULL))
++            {
++                HeapFree(WsSockHeap, 0, Ansi); Error = WSANO_RECOVERY; break;
++            }
++            HeapFree(WsSockHeap, 0, P->ai_canonname);
++            P->ai_canonname = (PWSTR)Ansi;
++        }
++    }
++    if (!Error)
++    {
++        _SEH2_TRY
++        {
++            *Output = (PADDRINFOEXA)W;
++        }
++        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++        {
++            Error = WSAEFAULT;
++        }
++        _SEH2_END;
++    }
++    if (Error) FreeAddrInfoExW(W);
++    return ExError(Error);
++}
++#endif
+diff --git a/dll/win32/ws2_32/src/getxbyxx.c b/dll/win32/ws2_32/src/getxbyxx.c
+index 8f559346..15bff5e5 100644
+--- a/dll/win32/ws2_32/src/getxbyxx.c
++++ b/dll/win32/ws2_32/src/getxbyxx.c
+@@ -100,11 +100,12 @@ Local_Ip6AddresstoString(IN PCHAR AddressBuffer,
+ 
+ LPBLOB
+ WSAAPI
+-getxyDataEnt(IN OUT PCHAR *Results,
++getxyDataEntInNamespace(IN OUT PCHAR *Results,
+              IN DWORD Length,
+              IN LPSTR Name,
+              IN LPCGUID Type,
+-             IN LPSTR *NewName)
++             IN LPSTR *NewName,
++             IN DWORD Namespace)
+ {
+     PWSAQUERYSETA WsaQuery = (PWSAQUERYSETA)*Results;
+     INT ErrorCode;
+@@ -122,7 +123,7 @@ getxyDataEnt(IN OUT PCHAR *Results,
+     WsaQuery->dwSize = sizeof(*WsaQuery);
+     WsaQuery->lpszServiceInstanceName = Name;
+     WsaQuery->lpServiceClassId = (LPGUID)Type;
+-    WsaQuery->dwNameSpace = NS_ALL;
++    WsaQuery->dwNameSpace = Namespace;
+     WsaQuery->dwNumberOfProtocols = sizeof(afp)/sizeof(afp[0]);
+     WsaQuery->lpafpProtocols = afp;
+ 
+@@ -213,12 +214,19 @@ getxyDataEnt(IN OUT PCHAR *Results,
+     return Blob;
+ }
+ 
++/* Existing callers retain the legacy all-namespace behavior. */
++static LPBLOB
++getxyDataEnt(PCHAR *Results, DWORD Length, LPSTR Name, LPCGUID Type, LPSTR *NewName)
++{
++    return getxyDataEntInNamespace(Results, Length, Name, Type, NewName, NS_ALL);
++}
++
+ /*
+  * @implemented
+  */
+ PHOSTENT
+ WSAAPI
+-gethostbyname(IN const char FAR * name)
++WsGetHostByNameInNamespace(IN const char FAR * name, IN DWORD Namespace)
+ {
+     PHOSTENT Hostent;
+     LPBLOB Blob;
+@@ -253,21 +261,23 @@ gethostbyname(IN const char FAR * name)
+     }
+ 
+     /* Get the Hostname in a Blob Structure */
+-    Blob = getxyDataEnt(&Results,
++    Blob = getxyDataEntInNamespace(&Results,
+                         RNR_BUFFER_SIZE,
+                         pszName,
+                         &HostAddrByNameGuid,
+-                        0);
++                        0,
++                        Namespace);
+ 
+     /* Check if we didn't get a blob, or if we got an empty name */
+     if (!(Blob) && (!(name) || !(*name)))
+     {
+         /* Try a new query */
+-        Blob = getxyDataEnt(&Results,
++        Blob = getxyDataEntInNamespace(&Results,
+                             RNR_BUFFER_SIZE,
+                             NULL,
+                             &HostAddrByNameGuid,
+-                            0);
++                            0,
++                            Namespace);
+     }
+ 
+     /* Check if we got a blob */
+@@ -295,12 +305,18 @@ gethostbyname(IN const char FAR * name)
+     if (Results != ResultsBuffer) HeapFree(WsSockHeap, 0, Results);
+ 
+     /* Notify RAS Auto-dial helper */
+-    if (Hostent) WSNoteSuccessfulHostentLookup(name, *Hostent->h_addr);
++    if (Hostent && Hostent->h_addr_list && Hostent->h_addr)
++        WSNoteSuccessfulHostentLookup(name, *Hostent->h_addr);
+ 
+     /* Return the hostent */
+     return Hostent;
+ }
+ 
++PHOSTENT WSAAPI gethostbyname(IN const char FAR *name)
++{
++    return WsGetHostByNameInNamespace(name, NS_ALL);
++}
++
+ /*
+  * @implemented
+  */
+diff --git a/dll/win32/ws2_32/ws2_32.spec b/dll/win32/ws2_32/ws2_32.spec
+index 3b935d35..489f2270 100644
+--- a/dll/win32/ws2_32/ws2_32.spec
++++ b/dll/win32/ws2_32/ws2_32.spec
+@@ -52,11 +52,15 @@
+ 500 stdcall WEP()
+ 
+ @ stdcall WSApSetPostRoutine(ptr)
+-@ stdcall -stub -version=0x600+ FreeAddrInfoEx(ptr)
+-@ stdcall -stub -version=0x600+ FreeAddrInfoExW(ptr)
++@ stdcall -stub -arch=!x86_64 -version=0x600+ FreeAddrInfoEx(ptr)
++@ stdcall -arch=x86_64 -version=0x600+ FreeAddrInfoEx(ptr)
++@ stdcall -stub -arch=!x86_64 -version=0x600+ FreeAddrInfoExW(ptr)
++@ stdcall -arch=x86_64 -version=0x600+ FreeAddrInfoExW(ptr)
+ @ stdcall FreeAddrInfoW(ptr) freeaddrinfo
+-@ stdcall -stub -version=0x600+ GetAddrInfoExA(str str long ptr ptr ptr ptr ptr ptr ptr)
+-@ stdcall -stub -version=0x600+ GetAddrInfoExW(wstr wstr long ptr ptr ptr ptr ptr ptr ptr)
++@ stdcall -stub -arch=!x86_64 -version=0x600+ GetAddrInfoExA(str str long ptr ptr ptr ptr ptr ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ GetAddrInfoExA(str str long ptr ptr ptr ptr ptr ptr ptr)
++@ stdcall -stub -arch=!x86_64 -version=0x600+ GetAddrInfoExW(wstr wstr long ptr ptr ptr ptr ptr ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ GetAddrInfoExW(wstr wstr long ptr ptr ptr ptr ptr ptr ptr)
+ @ stdcall GetAddrInfoW(wstr wstr ptr ptr)
+ @ stdcall GetNameInfoW(ptr long wstr long wstr long long)
+ @ stdcall -version=0x600+ InetNtopW(long ptr ptr long)
+@@ -185,3 +189,7 @@
+ @ stdcall getnameinfo(ptr long ptr long ptr long long)
+ @ stdcall -version=0x600+ inet_ntop(long ptr ptr long)
+ @ stdcall -version=0x600+ inet_pton(long str ptr)
++
++; Phoenix AMD64 extended resolver lifecycle (append new names).
++@ stdcall -arch=x86_64 -version=0x600+ GetAddrInfoExCancel(ptr)
++@ stdcall -arch=x86_64 -version=0x600+ GetAddrInfoExOverlappedResult(ptr)
+diff --git a/sdk/include/psdk/ws2tcpip.h b/sdk/include/psdk/ws2tcpip.h
+index b28e89c9..c219e1f7 100644
+--- a/sdk/include/psdk/ws2tcpip.h
++++ b/sdk/include/psdk/ws2tcpip.h
+@@ -152,6 +152,9 @@ GetAddrInfoExW(
+   _In_opt_ LPLOOKUPSERVICE_COMPLETION_ROUTINE lpCompletionRoutine,
+   _Out_opt_ LPHANDLE lpHandle);
+ 
++WINSOCK_API_LINKAGE INT WSAAPI GetAddrInfoExCancel(_In_ LPHANDLE lpHandle);
++WINSOCK_API_LINKAGE INT WSAAPI GetAddrInfoExOverlappedResult(_In_ LPOVERLAPPED lpOverlapped);
++
+ #ifdef UNICODE
+ #define GetAddrInfoEx GetAddrInfoExW
+ #else

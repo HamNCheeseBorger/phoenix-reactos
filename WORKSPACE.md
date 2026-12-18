@@ -33,4 +33,6 @@ The phase-specific reports are authoritative for implementation and exact test e
 
 - Phase 3H: `b43c1069c3fec19988e57fc7cfd58a34e87c9f62`. 89/89 new plus 264 earlier = 353/353; separate NX rerun 5/5. Static Brave mandatory direct pairs 10 -> 8. Real package identity parsing and classic desktop empty namespace queries, not AppX deployment. All nine patches replay to tree `58933df7a7b399de49bea024141a744523d22cc9`. [Details](docs/phase3h.md).
 
+- Phase 3I: `c43b9aad5b32d4c6c86127d4e2ad97bba13e0f19`. 40/40 new plus 353 earlier = 393/393; 5/5 NX diagnostic rerun. Static Brave mandatory direct pairs 8 -> 7. Native scoped AMD64 extended Winsock resolver, event/callback, deadlines and cancellation lifecycle; real DNS not verified. All ten patches replay to tree `635d37d404d915b27a4ae728e715070a88588286`. [Details](docs/phase3i.md).
+
 No Brave launch, physical hardware deployment, robust SMP, or general security assurance established. See [handoff](docs/HANDOFF.md) for source reconstruction and the next gate; the IDs above are local ReactOS source commits, not harness repository commit IDs.

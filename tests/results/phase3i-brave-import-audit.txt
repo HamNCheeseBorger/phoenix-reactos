@@ -1,0 +1,203 @@
+
+IMAGE brave.exe machine=0x8664
+  normal chrome_elf.dll                           BUNDLED               imports=   5 unresolved=   0
+  normal kernel32.dll                             OS                    imports= 238 unresolved=   3
+    GetProcessMitigationPolicy
+    PrefetchVirtualMemory
+    SetProcessMitigationPolicy
+  normal ntdll.dll                                OS                    imports=   3 unresolved=   0
+  normal version.dll                              OS                    imports=   3 unresolved=   0
+  delay  advapi32.dll                             OS                    imports=  47 unresolved=   2
+    AddConditionalAce
+    AddMandatoryAce
+  delay  dbghelp.dll                              OS                    imports=   9 unresolved=   0
+  delay  user32.dll                               OS                    imports=  31 unresolved=   0
+  delay  shell32.dll                              OS                    imports=   3 unresolved=   0
+  delay  ole32.dll                                OS                    imports=   5 unresolved=   0
+  delay  winmm.dll                                OS                    imports=   3 unresolved=   0
+  delay  shlwapi.dll                              OS                    imports=   1 unresolved=   0
+  delay  api-ms-win-core-synch-l1-2-0.dll         APISET_UNRESOLVED     imports=   3 unresolved=   3
+    WaitOnAddress
+    WakeByAddressAll
+    WakeByAddressSingle
+  delay  winhttp.dll                              OS                    imports=  13 unresolved=   0
+  delay  userenv.dll                              OS                    imports=   1 unresolved=   1
+    DeriveAppContainerSidFromAppContainerName
+  delay  api-ms-win-core-winrt-l1-1-0.dll         APISET_UNRESOLVED     imports=   2 unresolved=   2
+    RoInitialize
+    RoUninitialize
+  delay  api-ms-win-power-base-l1-1-0.dll         APISET_UNRESOLVED     imports=   1 unresolved=   1
+    CallNtPowerInformation
+SUMMARY {'APISET_UNRESOLVED': 6, 'BUNDLED': 5, 'BUNDLED_MISSING_EXPORT': 0, 'DELAY_IMPORTS': 119, 'OS': 357, 'OS_MISSING_EXPORT': 6}
+
+IMAGE chrome.dll machine=0x8664
+  normal winmm.dll                                OS                    imports=  31 unresolved=   0
+  normal kernel32.dll                             OS                    imports= 394 unresolved=   6
+    GetProcessMitigationPolicy
+    PowerClearRequest
+    PowerCreateRequest
+    PowerSetRequest
+    PrefetchVirtualMemory
+    SetProcessMitigationPolicy
+  normal ws2_32.dll                               OS                    imports=  52 unresolved=   0
+  normal crypt32.dll                              OS                    imports=  26 unresolved=   0
+  normal version.dll                              OS                    imports=   3 unresolved=   0
+  normal ntdll.dll                                OS                    imports=  14 unresolved=   0
+  normal rasapi32.dll                             OS                    imports=  11 unresolved=   0
+  normal chrome_elf.dll                           BUNDLED               imports=  16 unresolved=   0
+  normal dwrite.dll                               OS                    imports=   1 unresolved=   0
+  delay  user32.dll                               OS                    imports= 231 unresolved=  11
+    CloseTouchInputHandle
+    GetPointerDevice
+    GetPointerDevices
+    GetPointerPenInfo
+    GetPointerType
+    GetWindowDisplayAffinity
+    IsWindowArranged
+    RegisterPointerDeviceNotifications
+    RegisterSuspendResumeNotification
+    SetWindowDisplayAffinity
+    UnregisterSuspendResumeNotification
+  delay  ole32.dll                                OS                    imports=  36 unresolved=   0
+  delay  advapi32.dll                             OS                    imports= 102 unresolved=   8
+    AddConditionalAce
+    AddMandatoryAce
+    EventRegister
+    EventSetInformation
+    EventUnregister
+    EventWrite
+    EventWriteTransfer
+    NotifyServiceStatusChangeW
+  delay  dbghelp.dll                              OS                    imports=   9 unresolved=   0
+  delay  bcrypt.dll                               OS                    imports=   3 unresolved=   0
+  delay  shell32.dll                              OS                    imports=  30 unresolved=   2
+    SHGetPropertyStoreForWindow
+    SetCurrentProcessExplicitAppUserModelID
+  delay  iphlpapi.dll                             OS                    imports=  10 unresolved=   0
+  delay  pdh.dll                                  OS                    imports=   6 unresolved=   0
+  delay  mmdevapi.dll                             MISSING_MODULE        imports=   1 unresolved=   1
+    #17
+  delay  dxgi.dll                                 OS                    imports=   2 unresolved=   0
+  delay  gdi32.dll                                OS                    imports=  95 unresolved=   0
+  delay  api-ms-win-core-handle-l1-1-0.dll        APISET_UNRESOLVED     imports=   1 unresolved=   1
+    CompareObjectHandles
+  delay  mfplat.dll                               MISSING_MODULE        imports=  23 unresolved=  23
+    MFCreateAlignedMemoryBuffer
+    MFCreateAsyncResult
+    MFCreateAttributes
+    MFCreateDXGIDeviceManager
+    MFCreateDXGISurfaceBuffer
+    MFCreateEventQueue
+    MFCreateMediaBufferWrapper
+    MFCreateMediaEvent
+    MFCreateMediaType
+    MFCreateMemoryBuffer
+    MFCreatePresentationDescriptor
+    MFCreateSample
+    MFCreateStreamDescriptor
+    MFCreateWaveFormatExFromMFMediaType
+    MFFrameRateToAverageTimePerFrame
+    MFGetSystemTime
+    MFInitMediaTypeFromWaveFormatEx
+    MFLockDXGIDeviceManager
+    MFSerializeAttributesToStream
+    MFShutdown
+    MFStartup
+    MFTEnumEx
+    MFUnlockDXGIDeviceManager
+  delay  d3d11.dll                                OS                    imports=   1 unresolved=   0
+  delay  propsys.dll                              OS                    imports=   5 unresolved=   0
+  delay  oleaut32.dll                             OS                    imports=  21 unresolved=   0
+  delay  wevtapi.dll                              OS                    imports=   5 unresolved=   0
+  delay  mf.dll                                   MISSING_MODULE        imports=   2 unresolved=   2
+    MFCreateDeviceSource
+    MFEnumDeviceSources
+  delay  mfreadwrite.dll                          MISSING_MODULE        imports=   1 unresolved=   1
+    MFCreateSourceReaderFromMediaSource
+  delay  userenv.dll                              OS                    imports=   8 unresolved=   1
+    DeriveAppContainerSidFromAppContainerName
+  delay  netapi32.dll                             OS                    imports=   7 unresolved=   2
+    NetFreeAadJoinInformation
+    NetGetAadJoinInformation
+  delay  secur32.dll                              OS                    imports=  12 unresolved=   0
+  delay  comctl32.dll                             OS                    imports=   1 unresolved=   0
+  delay  oleacc.dll                               OS                    imports=   5 unresolved=   0
+  delay  uiautomationcore.dll                     OS                    imports=   9 unresolved=   1
+    UiaDisconnectAllProviders
+  delay  wtsapi32.dll                             OS                    imports=   4 unresolved=   0
+  delay  hid.dll                                  OS                    imports=  12 unresolved=   0
+  delay  setupapi.dll                             OS                    imports=  10 unresolved=   0
+  delay  wintrust.dll                             OS                    imports=  10 unresolved=   0
+  delay  credui.dll                               OS                    imports=   1 unresolved=   0
+  delay  urlmon.dll                               OS                    imports=   1 unresolved=   0
+  delay  shlwapi.dll                              OS                    imports=   8 unresolved=   0
+  delay  winhttp.dll                              OS                    imports=  10 unresolved=   0
+  delay  cryptui.dll                              OS                    imports=   2 unresolved=   0
+  delay  dwmapi.dll                               OS                    imports=   5 unresolved=   0
+  delay  imm32.dll                                OS                    imports=   1 unresolved=   0
+  delay  api-ms-win-core-winrt-l1-1-0.dll         APISET_UNRESOLVED     imports=   4 unresolved=   4
+    RoActivateInstance
+    RoGetActivationFactory
+    RoInitialize
+    RoUninitialize
+  delay  api-ms-win-shcore-scaling-l1-1-1.dll     APISET_UNRESOLVED     imports=   3 unresolved=   3
+    GetDpiForMonitor
+    GetScaleFactorForMonitor
+    SetProcessDpiAwareness
+  delay  cfgmgr32.dll                             OS                    imports=   4 unresolved=   1
+    CM_Get_DevNode_PropertyW
+  delay  api-ms-win-power-base-l1-1-0.dll         APISET_UNRESOLVED     imports=   2 unresolved=   2
+    CallNtPowerInformation
+    PowerDeterminePlatformRoleEx
+  delay  api-ms-win-core-winrt-string-l1-1-0.dll  APISET_UNRESOLVED     imports=   4 unresolved=   4
+    WindowsCreateString
+    WindowsCreateStringReference
+    WindowsDeleteString
+    WindowsGetStringRawBuffer
+  delay  tbs.dll                                  OS                    imports=   2 unresolved=   0
+  delay  api-ms-win-core-realtime-l1-1-1.dll      APISET_UNRESOLVED     imports=   2 unresolved=   2
+    QueryInterruptTimePrecise
+    QueryUnbiasedInterruptTimePrecise
+  delay  ncrypt.dll                               OS                    imports=  12 unresolved=   0
+  delay  api-ms-win-power-setting-l1-1-0.dll      APISET_UNRESOLVED     imports=   3 unresolved=   3
+    PowerGetActiveScheme
+    PowerReadACValue
+    PowerReadDCValue
+  delay  winspool.drv                             OS                    imports=   8 unresolved=   0
+  delay  uxtheme.dll                              OS                    imports=   6 unresolved=   0
+  delay  d3d12.dll                                MISSING_MODULE        imports=   1 unresolved=   1
+    #101
+  delay  dcomp.dll                                MISSING_MODULE        imports=   2 unresolved=   2
+    DCompositionCreateDevice
+    DCompositionCreateSurfaceHandle
+  delay  api-ms-win-core-synch-l1-2-0.dll         APISET_UNRESOLVED     imports=   3 unresolved=   3
+    WaitOnAddress
+    WakeByAddressAll
+    WakeByAddressSingle
+  delay  bcryptprimitives.dll                     OS                    imports=   1 unresolved=   0
+  delay  winusb.dll                               OS                    imports=   9 unresolved=   0
+  delay  comdlg32.dll                             OS                    imports=   1 unresolved=   0
+  delay  bthprops.cpl                             OS                    imports=  11 unresolved=   0
+  delay  dhcpcsvc.dll                             OS                    imports=   2 unresolved=   0
+  delay  wininet.dll                              OS                    imports=   1 unresolved=   0
+  delay  esent.dll                                OS                    imports=  12 unresolved=   0
+SUMMARY {'APISET_UNRESOLVED': 22, 'BUNDLED': 16, 'BUNDLED_MISSING_EXPORT': 0, 'DELAY_IMPORTS': 783, 'MISSING_MODULE': 30, 'OS': 1263, 'OS_MISSING_EXPORT': 32}
+
+IMAGE chrome_elf.dll machine=0x8664
+  normal kernel32.dll                             OS                    imports= 195 unresolved=   2
+    SetProcessMitigationPolicy
+    WerRegisterRuntimeExceptionModule
+  normal version.dll                              OS                    imports=   3 unresolved=   0
+  normal ntdll.dll                                OS                    imports=   9 unresolved=   0
+  delay  advapi32.dll                             OS                    imports=   9 unresolved=   0
+  delay  dbghelp.dll                              OS                    imports=   8 unresolved=   0
+  delay  winmm.dll                                OS                    imports=   3 unresolved=   0
+  delay  user32.dll                               OS                    imports=  14 unresolved=   0
+  delay  ole32.dll                                OS                    imports=   4 unresolved=   0
+  delay  api-ms-win-core-winrt-l1-1-0.dll         APISET_UNRESOLVED     imports=   2 unresolved=   2
+    RoInitialize
+    RoUninitialize
+SUMMARY {'APISET_UNRESOLVED': 2, 'DELAY_IMPORTS': 40, 'OS': 245, 'OS_MISSING_EXPORT': 2}
+
+TOTAL IMPORT REFERENCES (not unique APIs) {'APISET_UNRESOLVED': 30, 'BUNDLED': 21, 'BUNDLED_MISSING_EXPORT': 0, 'DELAY_IMPORTS': 942, 'MISSING_MODULE': 30, 'OS': 1865, 'OS_MISSING_EXPORT': 40}
+Export presence only: API sets, forwarded exports, dynamic imports and behavior require runtime validation.
