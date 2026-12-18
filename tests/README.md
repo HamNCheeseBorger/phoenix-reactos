@@ -22,7 +22,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 
 ## Phase 3 native AMD64 behavior tests
 
-| Source | Guest report | Expected checks at the 3F checkpoint |
+| Source | Guest report | Expected checks at the 3G checkpoint |
 |---|---|---:|
 | [phase3a-regression.c](phase3a-regression.c) | PHX3A.TXT | 24 |
 | [phase3b-regression.c](phase3b-regression.c) | PHX3B.TXT | 26 |
@@ -30,6 +30,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 | [phase3d-regression.c](phase3d-regression.c) | PHX3D.TXT | 15 |
 | [phase3e-regression.c](phase3e-regression.c) | PHX3E.TXT | 40 |
 | [phase3f-regression.c](phase3f-regression.c) | PHX3F.TXT | 53 |
+| [phase3g-regression.c](phase3g-regression.c) | PHX3G.TXT | 68 |
 
 The later suites are separate native PE32+ programs. Compile older suites using the project-local `x86_64-w64-mingw32-gcc -O2 -Wall -static` convention and put them on a freshly created FAT12 test floppy. For example, from the harness root:
 
@@ -62,3 +63,14 @@ a:\app\phx3f.exe a:\phx3f.txt
 ```
 
 Wait for each SUMMARY and COMPLETE line. Eject test media or stop the VM before extracting reports with mcopy. Check the guest-written reports for PASS/FAIL/SKIP (do not infer results from a successful process start). During 3F, a second/hot-swapped floppy was not recognized; attach the required media at boot instead. No CD hot-swap. Do not read/write mounted writable images from the host. Results: [earlier suite reruns](results/phase3f-earlier-regression.txt) and [3F](results/phase3f-regression.txt). For full reproducibility, record the exact candidate ISO hash, VM configuration, toolchain, report files and any deviations.
+
+## Phase 3G: priorities and NX diagnostic
+
+From harness root, run `bash tests/fixtures/phase3g/build.sh` to compile both native test executables and create deterministic file-mapping fixtures on a uniquely named FAT12 image. Attach the image as drive A at guest boot. After desktop:
+
+```text
+cmd /k a:\phx3g.exe a:\phx3g.txt
+a:\phxnx.exe a:\phxnx.txt
+```
+
+Run the NX diagnostic only after the core test completes; it executes sacrificial child processes and is not part of the regression count. Wait for COMPLETE and eject / quit before extracting both reports. Preserve capped `PHX page-priority:` lines from the serial log to verify actual allocation ordering. See [3G report](../docs/phase3g.md) for expected outcomes, scope and initial failures. [All 3A–3F reruns](results/phase3g-earlier-regression.txt), [3G](results/phase3g-regression.txt), [NX](results/phase3g-nx-probe.txt).

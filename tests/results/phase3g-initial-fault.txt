@@ -1,0 +1,20 @@
+(/ntoskrnl/mm/freelist.c:762) PHX page-priority: inserted=1 first=1 last=5 bucket=15 normal=24680
+(/ntoskrnl/mm/freelist.c:762) PHX page-priority: inserted=1 first=1 last=5 bucket=16 normal=24680
+
+Entered debugger on last-chance exception (Exception Code: 0xc0000005) (Page Fault)
+Memory at 0x0000000000000000 could not be accessed
+[?7h[cFrames:
+[FFFFF8807320D910] <ntoskrnl.exe:2f48e>
+[FFFFF8807320D960] <ntoskrnl.exe:1390bd>
+[FFFFF8807320D9F0] <ntoskrnl.exe:13cf5a>
+[FFFFF8807320DAB0] <ntoskrnl.exe:56a1>
+[000000000022FCA8] <ntdll.dll:59960>
+[000000000022FCB0] <kernel32.dll:1c725>
+[000000000022FCB8] <msvcrt.dll:7e250>
+[000000000022FCC0] <msvcrt.dll:193e3>
+[000000000022FCC8] <000000000022FDC0>
+[000000000022FCD0] <000000000022FDCC>
+
+Type "help" for a list of commands.
+
+kdb:> 

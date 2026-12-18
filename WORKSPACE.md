@@ -29,4 +29,6 @@ The phase-specific reports are authoritative for implementation and exact test e
 - Phase 3E: `bf763cb6b56a3fba109200dd9eaeab4ca1136763`. 40/40 new plus 103 earlier; 15 -> 14. Isolated OVMF/Q35 desktop reached, xHCI/NVMe failed, one visible CPU. [Details](docs/phase3e.md).
 - Phase 3F: `7f5f54a10e0ee7fc3678204ec6d07839d10cba88`. 53/53 new plus 143 earlier = 196/196; 14 -> 13. Native restricted loader policy with dependency and forwarder coverage. Original baseline checksum and installed snapshot verified. [Details](docs/phase3f.md).
 
+- Phase 3G: `4bf1465b36bdae29e937ed4d9abc1ad0bd5c50d5`. 68/68 new plus 196 earlier = 264/264; 13 -> 10 distinct direct normal missing Brave pairs. Real legacy page-priority ordering; separate NX test 5/5; no fake mitigation exports. Patch replay matches exact tree `31fbea52f92f26544392fd30e92af2a8a5588969`. [Details](docs/phase3g.md).
+
 No Brave launch, physical hardware deployment, robust SMP, or general security assurance established. See [handoff](docs/HANDOFF.md) for source reconstruction and the next gate; the IDs above are local ReactOS source commits, not harness repository commit IDs.

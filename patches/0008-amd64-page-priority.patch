@@ -1,0 +1,723 @@
+diff --git a/dll/win32/kernel32/client/proc.c b/dll/win32/kernel32/client/proc.c
+index 991e75e4..72948e76 100644
+--- a/dll/win32/kernel32/client/proc.c
++++ b/dll/win32/kernel32/client/proc.c
+@@ -4598,3 +4598,85 @@ CreateProcessW(LPCWSTR lpApplicationName,
+ }
+ 
+ /* EOF */
++
++
++#ifdef _M_AMD64
++/* Phoenix: process default page priority is independent of CPU scheduling
++ * priority and is used by threads that have no explicit override. */
++BOOL WINAPI
++SetProcessInformation(HANDLE Process, PROCESS_INFORMATION_CLASS Class,
++                      LPVOID Information, DWORD InformationSize)
++{
++    NTSTATUS Status;
++    if (Class != ProcessMemoryPriority)
++    {
++        SetLastError((ULONG)Class < ProcessInformationClassMax ?
++                     ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    Status = NtSetInformationProcess(Process, ProcessPagePriority,
++                                     Information, InformationSize);
++    if (!NT_SUCCESS(Status)) BaseSetLastNTError(Status);
++    return NT_SUCCESS(Status);
++}
++
++BOOL WINAPI
++GetProcessInformation(HANDLE Process, PROCESS_INFORMATION_CLASS Class,
++                      LPVOID Information, DWORD InformationSize)
++{
++    NTSTATUS Status;
++    if (Class == ProcessMemoryPriority)
++    {
++        Status = NtQueryInformationProcess(Process, ProcessPagePriority,
++                                           Information, InformationSize, NULL);
++        if (!NT_SUCCESS(Status)) BaseSetLastNTError(Status);
++        return NT_SUCCESS(Status);
++    }
++    if (Class == ProcessMachineTypeInfo)
++    {
++        PROCESS_MACHINE_INFORMATION Machine = {0};
++        USHORT ProcessMachine, NativeMachine;
++        if (InformationSize != sizeof(Machine))
++        {
++            SetLastError(ERROR_BAD_LENGTH);
++            return FALSE;
++        }
++        if (!Information)
++        {
++            SetLastError(ERROR_NOACCESS);
++            return FALSE;
++        }
++
++        /* The existing native query validates the handle and uses the actual
++         * process WoW64 state plus native processor architecture. It currently
++         * requires PROCESS_QUERY_INFORMATION. Do not invent WOW64 support. */
++        if (!IsWow64Process2(Process, &ProcessMachine, &NativeMachine))
++            return FALSE;
++        if (ProcessMachine != IMAGE_FILE_MACHINE_UNKNOWN ||
++            NativeMachine != IMAGE_FILE_MACHINE_AMD64)
++        {
++            SetLastError(ERROR_NOT_SUPPORTED);
++            return FALSE;
++        }
++        Machine.ProcessMachine = NativeMachine;
++        Machine.MachineAttributes = PROCESS_MACHINE_ATTRIBUTE_KERNEL_ENABLED |
++                                    PROCESS_MACHINE_ATTRIBUTE_USER_ENABLED;
++        _SEH2_TRY
++        {
++            *(PPROCESS_MACHINE_INFORMATION)Information = Machine;
++            Status = STATUS_SUCCESS;
++        }
++        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++        {
++            Status = STATUS_ACCESS_VIOLATION;
++        }
++        _SEH2_END;
++        if (!NT_SUCCESS(Status)) BaseSetLastNTError(Status);
++        return NT_SUCCESS(Status);
++    }
++
++    SetLastError((ULONG)Class < ProcessInformationClassMax ?
++                 ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER);
++    return FALSE;
++}
++#endif
+diff --git a/dll/win32/kernel32/client/thread.c b/dll/win32/kernel32/client/thread.c
+index af52e7a0..7a5aa1fb 100644
+--- a/dll/win32/kernel32/client/thread.c
++++ b/dll/win32/kernel32/client/thread.c
+@@ -1387,3 +1387,43 @@ TlsSetValue(IN DWORD Index,
+ }
+ 
+ /* EOF */
++
++
++#ifdef _M_AMD64
++/* Phoenix: the kernel applies this advisory preference to newly allocated
++ * pageable legacy user PFNs and their reclamation order. Do not advertise
++ * unimplemented CPU power or dynamic-code controls. */
++BOOL WINAPI
++SetThreadInformation(HANDLE Thread, THREAD_INFORMATION_CLASS Class,
++                     LPVOID Information, DWORD InformationSize)
++{
++    NTSTATUS Status;
++    if (Class != ThreadMemoryPriority)
++    {
++        SetLastError((ULONG)Class < ThreadInformationClassMax ?
++                     ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    Status = NtSetInformationThread(Thread, ThreadPagePriority,
++                                    Information, InformationSize);
++    if (!NT_SUCCESS(Status)) BaseSetLastNTError(Status);
++    return NT_SUCCESS(Status);
++}
++
++BOOL WINAPI
++GetThreadInformation(HANDLE Thread, THREAD_INFORMATION_CLASS Class,
++                     LPVOID Information, DWORD InformationSize)
++{
++    NTSTATUS Status;
++    if (Class != ThreadMemoryPriority)
++    {
++        SetLastError((ULONG)Class < ThreadInformationClassMax ?
++                     ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    Status = NtQueryInformationThread(Thread, ThreadPagePriority,
++                                      Information, InformationSize, NULL);
++    if (!NT_SUCCESS(Status)) BaseSetLastNTError(Status);
++    return NT_SUCCESS(Status);
++}
++#endif
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index 1c7bb4ac..8fb4f27f 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -1369,3 +1369,9 @@
+ @ stdcall -arch=x86_64 -version=0x600+ SetDefaultDllDirectories(long)
+ @ stdcall -arch=x86_64 -version=0x600+ AddDllDirectory(wstr)
+ @ stdcall -arch=x86_64 -version=0x600+ RemoveDllDirectory(ptr)
++
++; Phoenix AMD64 advisory page priority and actual process machine query.
++@ stdcall -arch=x86_64 -version=0x600+ SetThreadInformation(ptr long ptr long)
++@ stdcall -arch=x86_64 -version=0x600+ GetThreadInformation(ptr long ptr long)
++@ stdcall -arch=x86_64 -version=0x600+ SetProcessInformation(ptr long ptr long)
++@ stdcall -arch=x86_64 -version=0x600+ GetProcessInformation(ptr long ptr long)
+diff --git a/ntoskrnl/include/internal/mm.h b/ntoskrnl/include/internal/mm.h
+index 90977c57..2f0cace0 100644
+--- a/ntoskrnl/include/internal/mm.h
++++ b/ntoskrnl/include/internal/mm.h
+@@ -1074,6 +1074,11 @@ MmGetLRUNextUserPage(PFN_NUMBER PreviousPage, BOOLEAN MoveToLast);
+ PFN_NUMBER
+ NTAPI
+ MmGetLRUFirstUserPage(VOID);
++#ifdef _M_AMD64
++PFN_NUMBER NTAPI MmGetLRUFirstUserPageByPriority(ULONG Priority, PSIZE_T Count);
++PFN_NUMBER NTAPI MmGetLRUNextUserPageByPriority(PFN_NUMBER PreviousPage, ULONG Priority);
++#endif
++
+ 
+ VOID
+ NTAPI
+diff --git a/ntoskrnl/include/internal/ps.h b/ntoskrnl/include/internal/ps.h
+index aa5f0ed5..c07710ac 100644
+--- a/ntoskrnl/include/internal/ps.h
++++ b/ntoskrnl/include/internal/ps.h
+@@ -586,3 +586,20 @@ extern ULONG_PTR PsNtosImageBase;
+ // Inlined Functions
+ //
+ #include "ps_x.h"
++
++#ifdef _M_AMD64
++/* Independent advisory page priority; zero is the initialized default/inherit state.
++ * Aligned LONGs can be read at PFN-lock IRQL without obtaining pageable locks. */
++#define PHX_PAGE_PRIORITY_MIN 1
++#define PHX_PAGE_PRIORITY_NORMAL 5
++FORCEINLINE ULONG PspPhoenixProcessPagePriority(PEPROCESS Process)
++{
++    LONG Priority = Process ? InterlockedCompareExchange(&Process->PhoenixPagePriority, 0, 0) : 0;
++    return Priority ? (ULONG)Priority : PHX_PAGE_PRIORITY_NORMAL;
++}
++FORCEINLINE ULONG PspPhoenixThreadPagePriority(PETHREAD Thread)
++{
++    LONG Priority = InterlockedCompareExchange(&Thread->PhoenixPagePriority, 0, 0);
++    return Priority ? (ULONG)Priority : PspPhoenixProcessPagePriority(Thread->ThreadsProcess);
++}
++#endif
+diff --git a/ntoskrnl/include/internal/ps_i.h b/ntoskrnl/include/internal/ps_i.h
+index 81ae8a74..44c39966 100644
+--- a/ntoskrnl/include/internal/ps_i.h
++++ b/ntoskrnl/include/internal/ps_i.h
+@@ -327,7 +327,11 @@ static const INFORMATION_CLASS_INFO PsProcessInfoClass[] =
+     IQS_NONE,
+ 
+     /* ProcessPagePriority */
++#ifdef _M_AMD64
++    IQS_SAME(ULONG, ULONG, ICIF_QUERY | ICIF_SET),
++#else
+     IQS_NONE,
++#endif
+ 
+     /* ProcessInstrumentationCallback */
+     IQS_NONE,
+@@ -552,7 +556,11 @@ static const INFORMATION_CLASS_INFO PsThreadInfoClass[] =
+     IQS_NONE,
+ 
+     /* ThreadPagePriority */
++#ifdef _M_AMD64
++    IQS_SAME(ULONG, ULONG, ICIF_QUERY | ICIF_SET),
++#else
+     IQS_NONE,
++#endif
+ 
+     /* ThreadActualBasePriority */
+     IQS_NONE,
+diff --git a/ntoskrnl/mm/balance.c b/ntoskrnl/mm/balance.c
+index 6e3c51f9..1fe77341 100644
+--- a/ntoskrnl/mm/balance.c
++++ b/ntoskrnl/mm/balance.c
+@@ -139,14 +139,31 @@ MmTrimUserMemory(ULONG Target, ULONG Priority, PULONG NrFreedPages)
+ {
+     PFN_NUMBER FirstPage, CurrentPage;
+     NTSTATUS Status;
++#ifdef _M_AMD64
++    ULONG PagePriority;
++    SIZE_T Remaining;
++#endif
+ 
+     (*NrFreedPages) = 0;
+ 
+     DPRINT("MM BALANCER: %s\n", Priority ? "Paging out!" : "Removing access bit!");
+ 
++#ifdef _M_AMD64
++    /* Inspect lower-priority legacy user pages first. Snapshot each bucket's
++     * count under the PFN lock so rotation or new allocations cannot make
++     * this pass loop forever or starve higher buckets. */
++    for (PagePriority = PHX_PAGE_PRIORITY_MIN;
++         PagePriority <= PHX_PAGE_PRIORITY_NORMAL && Target > 0;
++         ++PagePriority)
++    {
++        FirstPage = MmGetLRUFirstUserPageByPriority(PagePriority, &Remaining);
++        CurrentPage = FirstPage;
++        while (CurrentPage != 0 && Target > 0 && Remaining--)
++#else
+     FirstPage = MmGetLRUFirstUserPage();
+     CurrentPage = FirstPage;
+     while (CurrentPage != 0 && Target > 0)
++#endif
+     {
+         if (Priority)
+         {
+@@ -263,6 +280,9 @@ MmTrimUserMemory(ULONG Target, ULONG Priority, PULONG NrFreedPages)
+             Target--;
+         }
+ 
++#ifdef _M_AMD64
++        CurrentPage = MmGetLRUNextUserPageByPriority(CurrentPage, PagePriority);
++#else
+         CurrentPage = MmGetLRUNextUserPage(CurrentPage, TRUE);
+         if (FirstPage == 0)
+         {
+@@ -273,6 +293,7 @@ MmTrimUserMemory(ULONG Target, ULONG Priority, PULONG NrFreedPages)
+             DPRINT1("We are back at the start, abort!\n");
+             return STATUS_SUCCESS;
+         }
++#endif
+     }
+ 
+     if (CurrentPage)
+@@ -282,6 +303,10 @@ MmTrimUserMemory(ULONG Target, ULONG Priority, PULONG NrFreedPages)
+         MiReleasePfnLock(OldIrql);
+     }
+ 
++#ifdef _M_AMD64
++    }
++#endif
++
+     return STATUS_SUCCESS;
+ }
+ 
+diff --git a/ntoskrnl/mm/freelist.c b/ntoskrnl/mm/freelist.c
+index 0147fb09..82f00664 100644
+--- a/ntoskrnl/mm/freelist.c
++++ b/ntoskrnl/mm/freelist.c
+@@ -37,6 +37,18 @@ SIZE_T MmtotalCommitLimitMaximum;
+ 
+ PMMPFN FirstUserLRUPfn;
+ PMMPFN LastUserLRUPfn;
++#ifdef _M_AMD64
++/* One ordered linked list (shutdown still walks every page), with O(1)
++ * tail insertion within each priority bucket. The PFN lock protects all
++ * pointers, counts and a page's priority while linked. */
++static PMMPFN PhxUserLRUHead[PHX_PAGE_PRIORITY_NORMAL + 1];
++static PMMPFN PhxUserLRUTail[PHX_PAGE_PRIORITY_NORMAL + 1];
++static SIZE_T PhxUserLRUCount[PHX_PAGE_PRIORITY_NORMAL + 1];
++#if DBG
++static ULONG PhxPriorityTraceBudget = 32;
++#endif
++#endif
++
+ 
+ /* FUNCTIONS *************************************************************/
+ 
+@@ -72,6 +84,30 @@ MmInsertLRULastUserPage(PFN_NUMBER Page)
+ 
+     PMMPFN Pfn = MiGetPfnEntry(Page);
+ 
++#ifdef _M_AMD64
++    ULONG Priority = Pfn->u4.Priority;
++    ULONG Lower;
++    PMMPFN Previous, Next;
++    ASSERT(Priority >= PHX_PAGE_PRIORITY_MIN && Priority <= PHX_PAGE_PRIORITY_NORMAL);
++    Previous = PhxUserLRUTail[Priority];
++    for (Lower = Priority; !Previous && Lower > PHX_PAGE_PRIORITY_MIN;)
++        Previous = PhxUserLRUTail[--Lower];
++
++    Next = Previous ? Previous->NextLRU : FirstUserLRUPfn;
++    ASSERT(!Previous || Previous->u4.Priority <= Priority);
++    ASSERT(!Next || Next->u4.Priority >= Priority);
++
++    Pfn->PreviousLRU = Previous;
++    Pfn->NextLRU = Next;
++    if (Previous) Previous->NextLRU = Pfn;
++    else FirstUserLRUPfn = Pfn;
++    if (Next) Next->PreviousLRU = Pfn;
++    else LastUserLRUPfn = Pfn;
++
++    if (!PhxUserLRUHead[Priority]) PhxUserLRUHead[Priority] = Pfn;
++    PhxUserLRUTail[Priority] = Pfn;
++    PhxUserLRUCount[Priority]++;
++#else
+     if (FirstUserLRUPfn == NULL)
+         FirstUserLRUPfn = Pfn;
+ 
+@@ -80,6 +116,7 @@ MmInsertLRULastUserPage(PFN_NUMBER Page)
+     if (LastUserLRUPfn != NULL)
+         LastUserLRUPfn->NextLRU = Pfn;
+     LastUserLRUPfn = Pfn;
++#endif
+ }
+ 
+ static
+@@ -95,6 +132,21 @@ MmRemoveLRUUserPage(PFN_NUMBER Page)
+ 
+     ASSERT_IS_ROS_PFN(Pfn);
+ 
++#ifdef _M_AMD64
++    ULONG Priority = Pfn->u4.Priority;
++    ASSERT(Priority >= PHX_PAGE_PRIORITY_MIN && Priority <= PHX_PAGE_PRIORITY_NORMAL);
++    ASSERT(PhxUserLRUCount[Priority] != 0);
++    if (PhxUserLRUHead[Priority] == Pfn)
++        PhxUserLRUHead[Priority] = (Pfn->NextLRU && Pfn->NextLRU->u4.Priority == Priority) ?
++                                  Pfn->NextLRU : NULL;
++    if (PhxUserLRUTail[Priority] == Pfn)
++        PhxUserLRUTail[Priority] = (Pfn->PreviousLRU && Pfn->PreviousLRU->u4.Priority == Priority) ?
++                                  Pfn->PreviousLRU : NULL;
++    PhxUserLRUCount[Priority]--;
++    ASSERT((PhxUserLRUHead[Priority] == NULL) == (PhxUserLRUCount[Priority] == 0));
++    ASSERT((PhxUserLRUTail[Priority] == NULL) == (PhxUserLRUCount[Priority] == 0));
++#endif
++
+     if (Pfn->PreviousLRU)
+     {
+         ASSERT(Pfn->PreviousLRU->NextLRU == Pfn);
+@@ -120,9 +172,28 @@ MmRemoveLRUUserPage(PFN_NUMBER Page)
+     Pfn->PreviousLRU = Pfn->NextLRU = NULL;
+ }
+ 
++#ifdef _M_AMD64
+ PFN_NUMBER
+ NTAPI
+-MmGetLRUNextUserPage(PFN_NUMBER PreviousPage, BOOLEAN MoveToLast)
++MmGetLRUFirstUserPageByPriority(ULONG Priority, PSIZE_T Count)
++{
++    PFN_NUMBER Page = 0;
++    KIRQL OldIrql = MiAcquirePfnLock();
++    ASSERT(Priority >= PHX_PAGE_PRIORITY_MIN && Priority <= PHX_PAGE_PRIORITY_NORMAL);
++    *Count = PhxUserLRUCount[Priority];
++    if (PhxUserLRUHead[Priority])
++    {
++        Page = MiGetPfnEntryIndex(PhxUserLRUHead[Priority]);
++        MmReferencePage(Page);
++    }
++    MiReleasePfnLock(OldIrql);
++    return Page;
++}
++#endif
++
++static
++PFN_NUMBER
++MiGetLRUNextUserPage(PFN_NUMBER PreviousPage, BOOLEAN MoveToLast, ULONG Bucket)
+ {
+     PFN_NUMBER Page = 0;
+     KIRQL OldIrql;
+@@ -145,6 +216,14 @@ MmGetLRUNextUserPage(PFN_NUMBER PreviousPage, BOOLEAN MoveToLast)
+         MmInsertLRULastUserPage(PreviousPage);
+     }
+ 
++#ifdef _M_AMD64
++    /* Capture the next page before rotating the current page. A bounded
++     * balancer pass may never advance into a different priority bucket. */
++    if (NextPfn && Bucket && NextPfn->u4.Priority != Bucket)
++        NextPfn = NULL;
++#else
++    UNREFERENCED_PARAMETER(Bucket);
++#endif
+     if (NextPfn)
+     {
+         Page = MiGetPfnEntryIndex(NextPfn);
+@@ -158,6 +237,22 @@ MmGetLRUNextUserPage(PFN_NUMBER PreviousPage, BOOLEAN MoveToLast)
+     return Page;
+ }
+ 
++PFN_NUMBER
++NTAPI
++MmGetLRUNextUserPage(PFN_NUMBER PreviousPage, BOOLEAN MoveToLast)
++{
++    return MiGetLRUNextUserPage(PreviousPage, MoveToLast, 0);
++}
++
++#ifdef _M_AMD64
++PFN_NUMBER
++NTAPI
++MmGetLRUNextUserPageByPriority(PFN_NUMBER PreviousPage, ULONG Priority)
++{
++    return MiGetLRUNextUserPage(PreviousPage, TRUE, Priority);
++}
++#endif
++
+ BOOLEAN
+ NTAPI
+ MiIsPfnFree(IN PMMPFN Pfn1)
+@@ -646,7 +741,30 @@ MmAllocPage(ULONG Type)
+     if (Type == MC_USER)
+     {
+         Pfn1->u4.MustBeCached = 1; /* HACK again */
++#ifdef _M_AMD64
++        /* An attached system thread uses the target process default, not
++         * an unrelated thread's override. These are newly allocated legacy
++         * pageable user PFNs; ARM3 private and shared-page accounting
++         * remains separate. No reprioritization of already resident pages. */
++        PETHREAD Thread = PsGetCurrentThread();
++        PEPROCESS Process = PsGetCurrentProcess();
++        ULONG Priority = (Thread->ThreadsProcess == Process) ?
++            PspPhoenixThreadPagePriority(Thread) : PspPhoenixProcessPagePriority(Process);
++        Pfn1->u4.Priority = Priority;
++#endif
+         MmInsertLRULastUserPage(PfnOffset);
++#if defined(_M_AMD64) && DBG
++        /* Bounded diagnostic output demonstrates actual allocation and list
++         * insertion, without exposing a test-only production syscall. */
++        if (Priority < PHX_PAGE_PRIORITY_NORMAL && PhxPriorityTraceBudget)
++        {
++            PhxPriorityTraceBudget--;
++            DPRINT1("PHX page-priority: inserted=%lu first=%lu last=%lu bucket=%Iu normal=%Iu\n",
++                    Priority, (ULONG)FirstUserLRUPfn->u4.Priority,
++                    (ULONG)LastUserLRUPfn->u4.Priority, PhxUserLRUCount[Priority],
++                    PhxUserLRUCount[PHX_PAGE_PRIORITY_NORMAL]);
++        }
++#endif
+     }
+ 
+     MiReleasePfnLock(OldIrql);
+diff --git a/ntoskrnl/ps/query.c b/ntoskrnl/ps/query.c
+index b2c54927..a520b4b9 100644
+--- a/ntoskrnl/ps/query.c
++++ b/ntoskrnl/ps/query.c
+@@ -203,6 +203,130 @@ PspDumpThreadInfoClassName(
+ 
+ /* PUBLIC FUNCTIONS **********************************************************/
+ 
++#ifdef _M_AMD64
++/* Native classes have a single ULONG payload. Explicitly reject invalid
++ * user-range or alignment before probing. On this AMD64 GCC build, a
++ * fault inside the out-of-line ProbeForWrite can escape the caller's SEH.
++ * Keep the fixed-size probe/copy in the same small protected function. */
++static NTSTATUS
++PspPhoenixPriorityBuffer(PVOID Buffer)
++{
++    if ((ULONG_PTR)Buffer < (ULONG_PTR)MM_LOWEST_USER_ADDRESS ||
++        (ULONG_PTR)Buffer > (ULONG_PTR)MmUserProbeAddress - sizeof(ULONG))
++        return STATUS_ACCESS_VIOLATION;
++    if ((ULONG_PTR)Buffer & (sizeof(ULONG) - 1))
++        return STATUS_DATATYPE_MISALIGNMENT;
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS
++PspPhoenixReadPriority(PVOID Information, PULONG Priority, KPROCESSOR_MODE PreviousMode)
++{
++    _SEH2_TRY
++    {
++        *Priority = PreviousMode != KernelMode ? ProbeForReadUlong(Information) :
++                                                 *(PULONG)Information;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return STATUS_ACCESS_VIOLATION);
++    }
++    _SEH2_END;
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS
++PspPhoenixWritePriority(PULONG Information, ULONG Priority, PULONG ReturnLength,
++                         KPROCESSOR_MODE PreviousMode)
++{
++    _SEH2_TRY
++    {
++        if (PreviousMode != KernelMode)
++        {
++            ProbeForWriteUlong(Information);
++            if (ReturnLength) ProbeForWriteUlong(ReturnLength);
++        }
++        *Information = Priority;
++        if (ReturnLength) *ReturnLength = sizeof(ULONG);
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        _SEH2_YIELD(return STATUS_ACCESS_VIOLATION);
++    }
++    _SEH2_END;
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS
++PspPhoenixPagePriority(HANDLE Handle,
++                       BOOLEAN IsThread,
++                       BOOLEAN Set,
++                       PVOID Information,
++                       ULONG InformationLength,
++                       PULONG ReturnLength,
++                       KPROCESSOR_MODE PreviousMode)
++{
++    PVOID Object;
++    ULONG Priority = 0;
++    NTSTATUS Status;
++    ACCESS_MASK Access;
++
++    if (InformationLength != sizeof(ULONG))
++        return STATUS_INFO_LENGTH_MISMATCH;
++    if (PreviousMode != KernelMode)
++    {
++        Status = PspPhoenixPriorityBuffer(Information);
++        if (!NT_SUCCESS(Status)) return Status;
++        if (!Set && ReturnLength)
++        {
++            Status = PspPhoenixPriorityBuffer(ReturnLength);
++            if (!NT_SUCCESS(Status)) return Status;
++        }
++    }
++
++    Access = IsThread ?
++        (Set ? THREAD_SET_INFORMATION : THREAD_QUERY_LIMITED_INFORMATION) :
++        (Set ? PROCESS_SET_INFORMATION : PROCESS_QUERY_LIMITED_INFORMATION);
++    Status = ObReferenceObjectByHandle(Handle, Access,
++                                      IsThread ? PsThreadType : PsProcessType,
++                                      PreviousMode, &Object, NULL);
++    /* NT5-era creation handles may have the stronger query permission
++     * without the later LIMITED bit. Require at least one genuine query
++     * right; never broaden set permissions or bypass object access checks. */
++    if (!Set && Status == STATUS_ACCESS_DENIED)
++    {
++        Access = IsThread ? THREAD_QUERY_INFORMATION : PROCESS_QUERY_INFORMATION;
++        Status = ObReferenceObjectByHandle(Handle, Access,
++                                          IsThread ? PsThreadType : PsProcessType,
++                                          PreviousMode, &Object, NULL);
++    }
++    if (!NT_SUCCESS(Status)) return Status;
++
++    if (Set)
++    {
++        Status = PspPhoenixReadPriority(Information, &Priority, PreviousMode);
++        if (NT_SUCCESS(Status))
++        {
++            if (Priority < PHX_PAGE_PRIORITY_MIN || Priority > PHX_PAGE_PRIORITY_NORMAL)
++                Status = STATUS_INVALID_PARAMETER;
++            else if (IsThread)
++                InterlockedExchange(&((PETHREAD)Object)->PhoenixPagePriority, Priority);
++            else
++                InterlockedExchange(&((PEPROCESS)Object)->PhoenixPagePriority, Priority);
++        }
++    }
++    else
++    {
++        Priority = IsThread ? PspPhoenixThreadPagePriority((PETHREAD)Object) :
++                             PspPhoenixProcessPagePriority((PEPROCESS)Object);
++        Status = PspPhoenixWritePriority(Information, Priority, ReturnLength, PreviousMode);
++    }
++
++    ObDereferenceObject(Object);
++    return Status;
++}
++#endif
++
+ /*
+  * @implemented
+  */
+@@ -223,6 +347,13 @@ NtQueryInformationProcess(
+ 
+     PAGED_CODE();
+ 
++#ifdef _M_AMD64
++    if (ProcessInformationClass == ProcessPagePriority)
++        return PspPhoenixPagePriority(ProcessHandle, FALSE, FALSE,
++                                      ProcessInformation, ProcessInformationLength,
++                                      ReturnLength, PreviousMode);
++#endif
++
+     /* Validate the information class */
+     Status = DefaultQueryInfoBufferCheck(ProcessInformationClass,
+                                          PsProcessInfoClass,
+@@ -1449,6 +1580,13 @@ NtSetInformationProcess(
+     PETHREAD Thread;
+     PAGED_CODE();
+ 
++#ifdef _M_AMD64
++    if (ProcessInformationClass == ProcessPagePriority)
++        return PspPhoenixPagePriority(ProcessHandle, FALSE, TRUE,
++                                      ProcessInformation, ProcessInformationLength,
++                                      NULL, PreviousMode);
++#endif
++
+     /* Validate the information class */
+     Status = DefaultSetInfoBufferCheck(ProcessInformationClass,
+                                        PsProcessInfoClass,
+@@ -2313,6 +2451,13 @@ NtSetInformationThread(
+ 
+     PAGED_CODE();
+ 
++#ifdef _M_AMD64
++    if (ThreadInformationClass == ThreadPagePriority)
++        return PspPhoenixPagePriority(ThreadHandle, TRUE, TRUE,
++                                      ThreadInformation, ThreadInformationLength,
++                                      NULL, PreviousMode);
++#endif
++
+     /* Validate the information class */
+     Status = DefaultSetInfoBufferCheck(ThreadInformationClass,
+                                        PsThreadInfoClass,
+@@ -3030,6 +3175,13 @@ NtQueryInformationThread(
+ 
+     PAGED_CODE();
+ 
++#ifdef _M_AMD64
++    if (ThreadInformationClass == ThreadPagePriority)
++        return PspPhoenixPagePriority(ThreadHandle, TRUE, FALSE,
++                                      ThreadInformation, ThreadInformationLength,
++                                      ReturnLength, PreviousMode);
++#endif
++
+     /* Validate the information class */
+     Status = DefaultQueryInfoBufferCheck(ThreadInformationClass,
+                                          PsThreadInfoClass,
+diff --git a/sdk/include/ndk/pstypes.h b/sdk/include/ndk/pstypes.h
+index d8801416..91a5b802 100644
+--- a/sdk/include/ndk/pstypes.h
++++ b/sdk/include/ndk/pstypes.h
+@@ -1457,6 +1457,10 @@ typedef struct _ETHREAD
+     volatile ULONG CycleTimeHigh;
+ #endif
+ #endif
++#if defined(__REACTOS__) && defined(_M_AMD64)
++    /* Phoenix: zero inherits the process default; otherwise 1..5. */
++    volatile LONG PhoenixPagePriority;
++#endif
+ } ETHREAD;
+ 
+ //
+@@ -1661,6 +1665,10 @@ typedef struct _EPROCESS
+     // Temp HACK until we switch to NTDDI_VISTA, when this moves to KPROCESS
+     ULONGLONG CycleTime;
+ #endif // ]
++#if defined(__REACTOS__) && defined(_M_AMD64)
++    /* Separate from legacy foreground/background scheduling priority. Zero = normal. */
++    volatile LONG PhoenixPagePriority;
++#endif
+ } EPROCESS;
+ 
+ //
+diff --git a/sdk/include/psdk/processthreadsapi.h b/sdk/include/psdk/processthreadsapi.h
+index 83a4e632..6d3c8e7c 100644
+--- a/sdk/include/psdk/processthreadsapi.h
++++ b/sdk/include/psdk/processthreadsapi.h
+@@ -188,6 +188,32 @@ typedef enum _THREAD_INFORMATION_CLASS
+     ThreadInformationClassMax
+ } THREAD_INFORMATION_CLASS;
+ 
++#define MEMORY_PRIORITY_VERY_LOW       1
++#define MEMORY_PRIORITY_LOW            2
++#define MEMORY_PRIORITY_MEDIUM         3
++#define MEMORY_PRIORITY_BELOW_NORMAL   4
++#define MEMORY_PRIORITY_NORMAL         5
++
++typedef struct _MEMORY_PRIORITY_INFORMATION
++{
++    ULONG MemoryPriority;
++} MEMORY_PRIORITY_INFORMATION, *PMEMORY_PRIORITY_INFORMATION;
++
++typedef struct _PROCESS_MACHINE_INFORMATION
++{
++    USHORT ProcessMachine;
++    USHORT Res0;
++    DWORD MachineAttributes;
++} PROCESS_MACHINE_INFORMATION, *PPROCESS_MACHINE_INFORMATION;
++
++#if (_WIN32_WINNT >= 0x0602) || defined(__REACTOS__)
++WINBASEAPI BOOL WINAPI GetProcessInformation(HANDLE, PROCESS_INFORMATION_CLASS, LPVOID, DWORD);
++WINBASEAPI BOOL WINAPI SetProcessInformation(HANDLE, PROCESS_INFORMATION_CLASS, LPVOID, DWORD);
++WINBASEAPI BOOL WINAPI GetThreadInformation(HANDLE, THREAD_INFORMATION_CLASS, LPVOID, DWORD);
++WINBASEAPI BOOL WINAPI SetThreadInformation(HANDLE, THREAD_INFORMATION_CLASS, LPVOID, DWORD);
++#endif
++
++
+ #ifdef __cplusplus
+ } // extern "C"
+ #endif

@@ -1,0 +1,67 @@
+PHOENIX PHASE 3G (process 64-bit)
+All four public information APIs exported                    PASS
+Native thread/process query/set and working-set APIs available PASS
+Initial process memory priority is normal                    PASS
+Initial thread inherits normal                               PASS
+Set process default low                                      PASS
+Process getter reports new default                           PASS
+Current unoverridden thread inherits process default         PASS
+Native ProcessPagePriority returns same value and length     PASS
+Native ThreadPagePriority returns inherited value and length PASS
+Fault distinct file-backed pages at inherited low priority   PASS
+Create independent suspended worker                          PASS
+New worker inherits the current process default              PASS
+Set worker override to very low                              PASS
+Worker override differs from main thread                     PASS
+Change process default to medium                             PASS
+Worker retains explicit priority, main inherits change       PASS
+Resume worker with independent page priority                 PASS
+Worker verifies priority and faults its distinct mapped file PASS
+Set main thread explicit below-normal                        PASS
+Return process default to normal                             PASS
+Explicit main-thread priority persists                       PASS
+Native thread priority 1 roundtrip                           PASS
+Native thread priority 2 roundtrip                           PASS
+Native thread priority 3 roundtrip                           PASS
+Native thread priority 4 roundtrip                           PASS
+Native thread priority 5 roundtrip                           PASS
+Native process setter observable through public API          PASS
+Explicit normal thread unaffected by process change          PASS
+Restore process default                                      PASS
+CPU process priority class remains unchanged                 PASS
+CPU thread scheduling priority remains unchanged             PASS
+Open limited query process/thread handles                    PASS
+Limited process query succeeds                               PASS
+Limited thread query succeeds                                PASS
+Limited process handle cannot set priority                   PASS
+Limited thread handle cannot set priority                    PASS
+Open set-only process handle                                 PASS
+Set-only process handle cannot query                         PASS
+Open set-only thread handle                                  PASS
+Set-only thread handle cannot query                          PASS
+Reject thread priority zero                                  PASS
+Reject process priority zero                                 PASS
+Reject out-of-range thread priority                          PASS
+Reject out-of-range process priority                         PASS
+Reject short set length                                      PASS
+Reject oversized query length                                PASS
+Reject null output                                           PASS
+Reject null input                                            PASS
+Reject invalid process/thread handles                        PASS
+Reject unsupported thread power policy                       PASS
+Reject unsupported process power policy                      PASS
+Reject unknown information class                             PASS
+Allocate inaccessible buffer                                 PASS
+Native page-priority setter rejects unreadable buffer        PASS
+Native page-priority query rejects unwritable buffer         PASS
+Rejected changes leave both priorities unchanged             PASS
+ProcessMachineTypeInfo reports native AMD64 kernel and user  PASS
+Machine information rejects truncated buffer                 PASS
+Machine information rejects invalid handle                   PASS
+Create separate suspended AMD64 child                        PASS
+Child initially has independent normal process memory priority FAIL
+Set child process memory priority without affecting parent   FAIL
+Child initial thread inherits child process setting          PASS
+Query independent child machine type                         PASS
+SUMMARY pass=62 fail=2 skip=0
+COMPLETE
