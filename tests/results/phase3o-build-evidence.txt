@@ -1,0 +1,6 @@
+Initial build failure (before guest execution):
+source/ntoskrnl/ke/time.c:65:32: error: ‘KUSER_SHARED_DATA’ {aka ‘struct _KUSER_SHARED_DATA’} has no member named ‘InterruptTimeBias’; did you mean ‘InterruptTime’?
+Corrected: compile-time NTDDI guard for unavailable NT5 shared-data field; no sleep-bias support claimed.
+Final candidate build: ntoskrnl, ntdll, kernel32 succeeded; staged independent test ISO.
+e026faf0ae9c5525d395f68e889f6b1094cf61b69710e934a0bd6d4af73ae0a7  lab/api-live-0zYI2Zhw/phoenix-api-live.iso
+Live test ISO: lab/api-live-0zYI2Zhw/phoenix-api-live.iso

@@ -1,0 +1,375 @@
+From 34fcf8bb8703a27d606ebd8d3049f895e0d837e2 Mon Sep 17 00:00:00 2001
+From: Phoenix ReactOS Development <phoenix-reactos@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 10:49:20 -0600
+Subject: [PATCH] AMD64: interpolate interrupt clocks and compare referenced
+ kernel objects
+
+---
+ dll/ntdll/def/ntdll.spec            |  6 +++
+ dll/win32/kernel32/client/handle.c  | 15 ++++++
+ dll/win32/kernel32/client/time.c    | 24 +++++++++
+ dll/win32/kernel32/kernel32.spec    |  5 ++
+ ntoskrnl/ex/time.c                  | 36 +++++++++++++
+ ntoskrnl/include/internal/ke.h      |  1 +
+ ntoskrnl/include/internal/napi.h    |  2 +
+ ntoskrnl/include/sysfuncs.h         |  2 +
+ ntoskrnl/ke/time.c                  | 80 +++++++++++++++++++++++++++++
+ ntoskrnl/ob/obref.c                 | 30 +++++++++++
+ sdk/include/ndk/kefuncs.h           |  8 +++
+ sdk/include/ndk/obfuncs.h           |  8 +++
+ sdk/lib/apisets/phoenix_apisets.inc |  2 +
+ 13 files changed, 219 insertions(+)
+
+diff --git a/dll/ntdll/def/ntdll.spec b/dll/ntdll/def/ntdll.spec
+index f16aa985..735921f0 100644
+--- a/dll/ntdll/def/ntdll.spec
++++ b/dll/ntdll/def/ntdll.spec
+@@ -1972,3 +1972,9 @@
+ @ stdcall -arch=x86_64 -version=0x600+ RtlWaitOnAddress(ptr ptr ptr ptr)
+ @ stdcall -arch=x86_64 -version=0x600+ RtlWakeAddressSingle(ptr)
+ @ stdcall -arch=x86_64 -version=0x600+ RtlWakeAddressAll(ptr)
++
++; Phoenix private AMD64 elapsed clock and object identity transport.
++@ stdcall -arch=x86_64 -version=0x600+ NtPhoenixQueryInterruptTimePrecise(ptr long)
++@ stdcall -arch=x86_64 -version=0x600+ ZwPhoenixQueryInterruptTimePrecise(ptr long)
++@ stdcall -arch=x86_64 -version=0x600+ NtPhoenixCompareObjectHandles(ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ ZwPhoenixCompareObjectHandles(ptr ptr)
+diff --git a/dll/win32/kernel32/client/handle.c b/dll/win32/kernel32/client/handle.c
+index 9b232c14..68d7287a 100644
+--- a/dll/win32/kernel32/client/handle.c
++++ b/dll/win32/kernel32/client/handle.c
+@@ -251,3 +251,18 @@ SetHandleContext(IN HANDLE Handle,
+ }
+ 
+ /* EOF */
++
++#ifdef _M_AMD64
++BOOL WINAPI
++CompareObjectHandles(IN HANDLE FirstHandle, IN HANDLE SecondHandle)
++{
++    NTSTATUS Status = NtPhoenixCompareObjectHandles(FirstHandle, SecondHandle);
++    if (Status == STATUS_SUCCESS)
++        return TRUE;
++    /* Different valid objects is an ordinary negative answer. Report real
++     * validation errors, and leave last-error unchanged for valid comparisons. */
++    if (Status != STATUS_NOT_SAME_OBJECT)
++        BaseSetLastNTError(Status);
++    return FALSE;
++}
++#endif
+diff --git a/dll/win32/kernel32/client/time.c b/dll/win32/kernel32/client/time.c
+index d5a0664e..85b769af 100644
+--- a/dll/win32/kernel32/client/time.c
++++ b/dll/win32/kernel32/client/time.c
+@@ -588,3 +588,27 @@ SetClientTimeZoneInformation(IN CONST TIME_ZONE_INFORMATION *lpTimeZoneInformati
+ }
+ 
+ /* EOF */
++
++#ifdef _M_AMD64
++/* The output contract is VOID: a valid call returns the kernel clock.
++ * An unexpected transport failure raises rather than returning fake time. */
++VOID WINAPI
++QueryInterruptTimePrecise(OUT PULONGLONG Time)
++{
++    ULONGLONG Value;
++    NTSTATUS Status = NtPhoenixQueryInterruptTimePrecise(&Value, 0);
++    if (!NT_SUCCESS(Status))
++        RtlRaiseStatus(Status);
++    *Time = Value;
++}
++
++VOID WINAPI
++QueryUnbiasedInterruptTimePrecise(OUT PULONGLONG Time)
++{
++    ULONGLONG Value;
++    NTSTATUS Status = NtPhoenixQueryInterruptTimePrecise(&Value, 1);
++    if (!NT_SUCCESS(Status))
++        RtlRaiseStatus(Status);
++    *Time = Value;
++}
++#endif
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index f4a7a7df..7c8028f1 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -1405,3 +1405,8 @@
+ @ stdcall -arch=x86_64 -version=0x600+ WaitOnAddress(ptr ptr ptr long)
+ @ stdcall -arch=x86_64 -version=0x600+ WakeByAddressSingle(ptr)
+ @ stdcall -arch=x86_64 -version=0x600+ WakeByAddressAll(ptr)
++
++; Phoenix AMD64 precise interrupt clocks and native object identity.
++@ stdcall -arch=x86_64 -version=0x600+ QueryInterruptTimePrecise(ptr)
++@ stdcall -arch=x86_64 -version=0x600+ QueryUnbiasedInterruptTimePrecise(ptr)
++@ stdcall -arch=x86_64 -version=0x600+ CompareObjectHandles(ptr ptr)
+diff --git a/ntoskrnl/ex/time.c b/ntoskrnl/ex/time.c
+index 2361347d..4c3f5d15 100644
+--- a/ntoskrnl/ex/time.c
++++ b/ntoskrnl/ex/time.c
+@@ -634,6 +634,42 @@ NtQuerySystemTimePrecise(OUT PLARGE_INTEGER SystemTime)
+ #endif
+ }
+ 
++/* Phoenix private transport. Output is in 100-ns units, not UTC. */
++NTSTATUS
++NTAPI
++NtPhoenixQueryInterruptTimePrecise(OUT PULONGLONG Time, IN ULONG Unbiased)
++{
++#ifdef _M_AMD64
++    ULONGLONG Value;
++    KPROCESSOR_MODE Mode = ExGetPreviousMode();
++    PAGED_CODE();
++    if (Unbiased > 1)
++        return STATUS_INVALID_PARAMETER;
++    if (Mode != KernelMode &&
++        ((ULONG_PTR)Time < (ULONG_PTR)MM_LOWEST_USER_ADDRESS ||
++         (ULONG_PTR)Time > (ULONG_PTR)MmUserProbeAddress - sizeof(*Time)))
++        return STATUS_ACCESS_VIOLATION;
++
++    Value = KiQueryInterruptTimePrecise((BOOLEAN)Unbiased);
++    _SEH2_TRY
++    {
++        if (Mode != KernelMode)
++            ProbeForWriteLargeInteger((PLARGE_INTEGER)Time);
++        *Time = Value;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        /* As with the 3D UTC syscall, narrowly scoped probe/copy faults
++         * map explicitly to AV rather than a bogus PSEH status. */
++        _SEH2_YIELD(return STATUS_ACCESS_VIOLATION);
++    }
++    _SEH2_END;
++    return STATUS_SUCCESS;
++#else
++    return STATUS_NOT_IMPLEMENTED;
++#endif
++}
++
+ /*
+  * @implemented
+  */
+diff --git a/ntoskrnl/include/internal/ke.h b/ntoskrnl/include/internal/ke.h
+index aeb58cc1..5d42d63e 100644
+--- a/ntoskrnl/include/internal/ke.h
++++ b/ntoskrnl/include/internal/ke.h
+@@ -153,6 +153,7 @@ extern BOOLEAN KiTimeAdjustmentEnabled;
+ extern LONG KiTickOffset;
+ #ifdef _M_AMD64
+ VOID NTAPI KiQuerySystemTimePrecise(OUT PLARGE_INTEGER SystemTime);
++ULONGLONG NTAPI KiQueryInterruptTimePrecise(BOOLEAN Unbiased);
+ #endif
+ extern ULONG KiFreezeFlag;
+ extern ULONG KiDPCTimeout;
+diff --git a/ntoskrnl/include/internal/napi.h b/ntoskrnl/include/internal/napi.h
+index 4350920c..2ebb97be 100644
+--- a/ntoskrnl/include/internal/napi.h
++++ b/ntoskrnl/include/internal/napi.h
+@@ -9,6 +9,8 @@
+ NTSTATUS NTAPI NtOpenKeyEx(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess,
+                            POBJECT_ATTRIBUTES ObjectAttributes, ULONG OpenOptions);
+ NTSTATUS NTAPI NtQuerySystemTimePrecise(PLARGE_INTEGER SystemTime);
++NTSTATUS NTAPI NtPhoenixQueryInterruptTimePrecise(PULONGLONG Time, ULONG Unbiased);
++NTSTATUS NTAPI NtPhoenixCompareObjectHandles(HANDLE FirstHandle, HANDLE SecondHandle);
+ NTSTATUS NTAPI NtDiscardVirtualMemory(PVOID BaseAddress, SIZE_T Size);
+ NTSTATUS NTAPI NtPhoenixPrefetchVirtualMemory(HANDLE ProcessHandle, ULONG_PTR Count,
+                                                PVOID Ranges, ULONG Flags);
+diff --git a/ntoskrnl/include/sysfuncs.h b/ntoskrnl/include/sysfuncs.h
+index fa9be60b..ebfbaf01 100644
+--- a/ntoskrnl/include/sysfuncs.h
++++ b/ntoskrnl/include/sysfuncs.h
+@@ -308,4 +308,6 @@
+     SVC_(DiscardVirtualMemory, 2)
+     SVC_(PhoenixPrefetchVirtualMemory, 4)
+     SVC_(PhoenixProcessMitigation, 5)
++    SVC_(PhoenixQueryInterruptTimePrecise, 2)
++    SVC_(PhoenixCompareObjectHandles, 2)
+ #endif
+diff --git a/ntoskrnl/ke/time.c b/ntoskrnl/ke/time.c
+index 27788eb6..4ad7b5c7 100644
+--- a/ntoskrnl/ke/time.c
++++ b/ntoskrnl/ke/time.c
+@@ -29,6 +29,77 @@ static volatile LONGLONG KiPreciseTimeAnchor;
+ static volatile LONGLONG KiPreciseCounterAnchor;
+ static volatile ULONG KiPreciseTickAdjustment;
+ 
++/* Interrupt time advances on every clock interrupt, not merely on UTC
++ * full ticks. Keep a separate correlation so wall clock changes and time
++ * adjustment never influence elapsed time. Only the clock ISR publishes. */
++static volatile LONG KiInterruptSequence;
++static volatile ULONGLONG KiInterruptAnchor;
++static volatile LONGLONG KiInterruptCounter;
++static volatile ULONG KiInterruptIncrement;
++
++ULONGLONG
++NTAPI
++KiQueryInterruptTimePrecise(BOOLEAN Unbiased)
++{
++    LONG Sequence;
++    ULONGLONG Anchor, Coarse, Bias, Result, Fraction;
++    LONGLONG Counter, Delta;
++    ULONG Increment;
++    LARGE_INTEGER Now, Frequency;
++
++    /* Readers are at PASSIVE_LEVEL; a clock writer can complete while we
++     * retry. The sequence snapshots the shared tick with its QPC anchor. */
++    for (;;)
++    {
++        Sequence = InterlockedCompareExchange(&KiInterruptSequence, 0, 0);
++        if (Sequence & 1)
++        {
++            YieldProcessor();
++            continue;
++        }
++        Anchor = KiInterruptAnchor;
++        Counter = KiInterruptCounter;
++        Increment = KiInterruptIncrement;
++        Now = KeQueryPerformanceCounter(&Frequency);
++        Coarse = KeQueryInterruptTime();
++#if NTDDI_VERSION >= NTDDI_VISTA
++        Bias = SharedUserData->InterruptTimeBias;
++#else
++        /* The native NT5 shared-data layout lacks this field. The
++         * interrupt clock counts delivered active ticks; this kernel
++         * has no suspend/resume bias accounting. */
++        Bias = 0;
++#endif
++        if (InterlockedCompareExchange(&KiInterruptSequence, 0, 0) == Sequence)
++            break;
++    }
++
++    /* Never estimate past the next tick. Before calibration, if a counter
++     * is invalid, or if another clock path changed the coarse value, use
++     * the authoritative interrupt clock instead of inventing elapsed time. */
++    Result = Coarse;
++    if (Anchor == Coarse && Increment && Counter >= 0 &&
++        Now.QuadPart >= Counter && Frequency.QuadPart > 0 &&
++        Frequency.QuadPart <= 922337203685LL)
++    {
++        Delta = Now.QuadPart - Counter;
++        if (Delta <= Frequency.QuadPart)
++        {
++            Fraction = Delta * 10000000LL / Frequency.QuadPart;
++            if (Fraction >= Increment)
++                Fraction = Increment - 1;
++            Result += Fraction;
++        }
++    }
++
++    /* InterruptTimeBias is the shared sleep/resume accounting. This
++     * kernel does not currently implement a suspend/resume bias writer;
++     * the active-state paths therefore agree when the bias is zero. */
++    if (Unbiased)
++        Result = Result >= Bias ? Result - Bias : 0;
++    return Result;
++}
++
+ VOID
+ NTAPI
+ KiQuerySystemTimePrecise(OUT PLARGE_INTEGER SystemTime)
+@@ -138,7 +209,16 @@ KeUpdateSystemTime(IN PKTRAP_FRAME TrapFrame,
+     /* Add the increment time to the shared data */
+     InterruptTime.QuadPart = *(ULONGLONG*)&SharedUserData->InterruptTime;
+     InterruptTime.QuadPart += Increment;
++#ifdef _M_AMD64
++    InterlockedIncrement(&KiInterruptSequence);
++    KiInterruptCounter = KeQueryPerformanceCounter(NULL).QuadPart;
++    KiInterruptAnchor = InterruptTime.QuadPart;
++    KiInterruptIncrement = Increment;
++#endif
+     KiWriteSystemTime(&SharedUserData->InterruptTime, InterruptTime);
++#ifdef _M_AMD64
++    InterlockedIncrement(&KiInterruptSequence);
++#endif
+ 
+     /* Check for timer expiration */
+     KiCheckForTimerExpiration(Prcb, TrapFrame, InterruptTime);
+diff --git a/ntoskrnl/ob/obref.c b/ntoskrnl/ob/obref.c
+index 1448d29e..79759901 100644
+--- a/ntoskrnl/ob/obref.c
++++ b/ntoskrnl/ob/obref.c
+@@ -704,3 +704,33 @@ ObReferenceObjectByHandle(IN HANDLE Handle,
+ }
+ 
+ /* EOF */
++
++/* Phoenix private native comparison. Reference both objects in the
++ * caller's handle table with zero requested access, preserving user-mode
++ * handle validation and current process/thread pseudohandle semantics.
++ * Held references keep object identities alive; never expose addresses. */
++NTSTATUS
++NTAPI
++NtPhoenixCompareObjectHandles(IN HANDLE FirstHandle, IN HANDLE SecondHandle)
++{
++#ifdef _M_AMD64
++    PVOID First, Second;
++    KPROCESSOR_MODE Mode = ExGetPreviousMode();
++    NTSTATUS Status;
++    PAGED_CODE();
++
++    Status = ObReferenceObjectByHandle(FirstHandle, 0, NULL, Mode, &First, NULL);
++    if (!NT_SUCCESS(Status))
++        return Status;
++    Status = ObReferenceObjectByHandle(SecondHandle, 0, NULL, Mode, &Second, NULL);
++    if (NT_SUCCESS(Status))
++    {
++        Status = First == Second ? STATUS_SUCCESS : STATUS_NOT_SAME_OBJECT;
++        ObDereferenceObject(Second);
++    }
++    ObDereferenceObject(First);
++    return Status;
++#else
++    return STATUS_NOT_IMPLEMENTED;
++#endif
++}
+diff --git a/sdk/include/ndk/kefuncs.h b/sdk/include/ndk/kefuncs.h
+index 57e0d041..75a12ead 100644
+--- a/sdk/include/ndk/kefuncs.h
++++ b/sdk/include/ndk/kefuncs.h
+@@ -583,6 +583,14 @@ NtQuerySystemTimePrecise(
+     _Out_ PLARGE_INTEGER CurrentTime
+ );
+ 
++NTSYSCALLAPI
++NTSTATUS
++NTAPI
++NtPhoenixQueryInterruptTimePrecise(
++    _Out_ PULONGLONG Time,
++    _In_ ULONG Unbiased
++);
++
+ NTSYSCALLAPI
+ NTSTATUS
+ NTAPI
+diff --git a/sdk/include/ndk/obfuncs.h b/sdk/include/ndk/obfuncs.h
+index e8387752..ea59fa63 100644
+--- a/sdk/include/ndk/obfuncs.h
++++ b/sdk/include/ndk/obfuncs.h
+@@ -246,6 +246,14 @@ NtDuplicateObject(
+     _In_ ULONG Options
+ );
+ 
++NTSYSCALLAPI
++NTSTATUS
++NTAPI
++NtPhoenixCompareObjectHandles(
++    _In_ HANDLE FirstHandle,
++    _In_ HANDLE SecondHandle
++);
++
+ NTSYSCALLAPI
+ NTSTATUS
+ NTAPI
+diff --git a/sdk/lib/apisets/phoenix_apisets.inc b/sdk/lib/apisets/phoenix_apisets.inc
+index b25335a6..be4172d8 100644
+--- a/sdk/lib/apisets/phoenix_apisets.inc
++++ b/sdk/lib/apisets/phoenix_apisets.inc
+@@ -3,3 +3,5 @@
+ PHX_APISET(L"api-ms-win-core-synch-l1-2-0", L"kernel32.dll")
+ PHX_APISET(L"api-ms-win-core-winrt-string-l1-1-0", L"combase.dll")
+ PHX_APISET(L"api-ms-win-core-winrt-l1-1-0", L"combase.dll")
++PHX_APISET(L"api-ms-win-core-realtime-l1-1-1", L"kernel32.dll")
++PHX_APISET(L"api-ms-win-core-handle-l1-1-0", L"kernel32.dll")
+-- 
+2.43.0
+

@@ -1,0 +1,6 @@
+Focused loader evidence from final offline guest:
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-core-handle-l1-1-0.dll to X:\reactos\System32\kernel32.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-core-handle-l1-1-0 to X:\reactos\System32\kernel32.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-core-realtime-l1-1-1.dll to X:\reactos\System32\kernel32.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected API-MS-WIN-CORE-REALTIME-L1-1-1.DLL to X:\reactos\System32\kernel32.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-core-realtime-l1-1-1 to X:\reactos\System32\kernel32.dll

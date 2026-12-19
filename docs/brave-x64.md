@@ -51,3 +51,18 @@ The same three native x64 images were re-audited with the optional --phoenix-api
 | Missing named exports in mapped hosts | not checked | 0 |
 
 The loader contracts and real wait/wake lifecycles were separately tested by synthetic AMD64 fixtures. HSTRING and basic COM apartments use actual existing combase implementations, not full WinRT activation. This is a 60% reduction in the previously unaudited API-set reference inventory, **not** 60% browser readiness. No Brave image executed. Remaining API-set references are realtime, handles, DPI and power; missing modules include Media Foundation, DirectComposition and D3D12. See [3N audit](../tests/results/phase3n-brave-import-audit.txt) and [phase report](phase3n.md).
+
+## Phase 3O checkpoint (2026-12-19)
+
+Same pinned three x64 images re-audited with the actual curated source mapping. Two additional exact contracts genuinely resolve to kernel32: realtime-l1-1-1 (two precise clocks) and handle-l1-1-0 (CompareObjectHandles).
+
+| Category | Phase 3N | Phase 3O |
+|---|---:|---:|
+| Distinct missing direct normal pairs in existing OS DLLs | 0 | 0 |
+| Missing normal + delay OS export references | 29 | 29 |
+| Missing-module import references | 30 | 30 |
+| Unresolved API-set import references | 12 | 9 |
+| Explicitly mapped API-set references | 18 | 21 |
+| Missing named exports in mapped hosts | 0 | 0 |
+
+The remaining 9 API-set references comprise 3 power-base, 3 power-setting, and 3 DPI/scaling. Real clock/object behavior and loader paths were exercised with synthetic AMD64 fixtures; full suspend and power APIs remain absent. This is a 70% reduction in the original unresolved API-set **reference inventory**, not a browser readiness metric. No Brave binary executed. See [3O audit](../tests/results/phase3o-brave-import-audit.txt), [phase report](phase3o.md).

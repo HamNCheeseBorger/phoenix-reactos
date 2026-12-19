@@ -22,7 +22,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 
 ## Phase 3 native AMD64 behavior tests
 
-| Source | Guest report | Expected checks at the 3N checkpoint |
+| Source | Guest report | Expected checks at the 3O checkpoint |
 |---|---|---:|
 | [phase3a-regression.c](phase3a-regression.c) | PHX3A.TXT | 24 |
 | [phase3b-regression.c](phase3b-regression.c) | PHX3B.TXT | 26 |
@@ -38,6 +38,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 | [phase3l-regression.c](phase3l-regression.c) | PHX3L.TXT | 57 |
 | [phase3m-regression.c](phase3m-regression.c) | PHX3M.TXT | 42 |
 | [phase3n-regression.c](phase3n-regression.c) | PHX3N.TXT | 65 |
+| [phase3o-regression.c](phase3o-regression.c) | PHX3O.TXT | 71 |
 
 The later suites are separate native PE32+ programs. Compile older suites using the project-local `x86_64-w64-mingw32-gcc -O2 -Wall -static` convention and put them on a freshly created FAT12 test floppy. For example, from the harness root:
 
@@ -149,3 +150,13 @@ cmd /k a:\phx3n.exe a:\phx3n.txt
 ~~~
 
 The synthetic fixture links real static imports and contains a forwarding DLL and harmless shadow DLLs; no browser binary is needed. Wait for the prompt, stop the guest and extract PHX3N.TXT. [65 new](results/phase3n-regression.txt), [587 earlier](results/phase3n-earlier-regression.txt), [NX](results/phase3n-nx-rerun.txt), [failed initial run](results/phase3n-preliminary-regression.txt), [focused loader evidence](results/phase3n-loader-evidence.txt), [phase notes](../docs/phase3n.md). The actual queue and host resolution are verified only for the tested subset. No full API-set/WinRT or browser readiness claim.
+
+## Phase 3O: precise active-state interrupt time and real kernel-object identity
+
+Run bash tests/fixtures/phase3o/build.sh. Explicitly build ntoskrnl, ntdll and kernel32 before staging an independent LiveCD with tests/build-api-live.sh. Boot a disposable offline diskless guest with the generated fixture floppy. Run:
+
+~~~text
+cmd /k a:\phx3o.exe a:\phx3o.txt
+~~~
+
+Wait for the prompt, stop the guest and extract PHX3O.TXT. [71 new](results/phase3o-regression.txt), [652 earlier](results/phase3o-earlier-regression.txt), [NX](results/phase3o-nx-rerun.txt), [initial build failure and correction](results/phase3o-build-evidence.txt), [export/syscall evidence](results/phase3o-export-evidence.txt), [loader evidence](results/phase3o-loader-evidence.txt), [phase notes](../docs/phase3o.md). Native time, invalid buffer checks, object identity/refcounts, concurrency, static/dynamic/forwarding imports and poison bypass are tested. No suspend or SMP capability inferred.

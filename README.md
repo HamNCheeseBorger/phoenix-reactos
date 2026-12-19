@@ -2,11 +2,11 @@
 
 An experimental, independently maintained Windows-compatible operating-system development lab based on upstream [ReactOS](https://github.com/reactos/reactos). The goal is a minimal native x64 OS with a classic desktop and readable, community-maintainable source, not a modified proprietary Windows installation.
 
-**Latest verified checkpoint: Phase 3N — December 18, 2026.**
+**Latest verified checkpoint: Phase 3O — December 19, 2026.**
 
 - Native AMD64 candidate booted in an isolated QEMU/KVM VM.
-- 652/652 targeted Phase 3 behavior checks passed (65 new and 587 reruns), plus five separate NX diagnostic matches.
-- Static direct unresolved Brave normal DLL/function pairs: 33 initially, 0 at 3N (29 missing OS import references overall, 12 unresolved API-set and 30 missing-module references remain; 18 API-set references map to actual host exports). This is export inventory progress, not application readiness.
+- 723/723 targeted Phase 3 behavior checks passed (71 new and 652 reruns), plus five separate NX diagnostic matches.
+- Static direct unresolved Brave normal DLL/function pairs: 33 initially, 0 at 3O (29 missing OS import references overall, 9 unresolved API-set and 30 missing-module references remain; 21 API-set references map to actual host exports). This is export inventory progress, not application readiness.
 - UEFI desktop reached in a separate virtual hardware experiment; NVMe, xHCI and SMP remain blockers. No physical deployment or browser launch verified.
 
 ## Start here
@@ -37,10 +37,11 @@ An experimental, independently maintained Windows-compatible operating-system de
 | [3L](docs/phase3l.md) | Enforced native AMD64 DEP query and irreversible Win32k syscall restriction | 57 |
 | [3M](docs/phase3m.md) | Real bounded local runtime exception callback dispatch and AMD64 startup exception fix | 42 |
 | [3N](docs/phase3n.md) | Three native API-set aliases and shared process-local address-wait lifecycle | 65 |
+| [3O](docs/phase3o.md) | Precise active-state interrupt clocks, native kernel-object identity and two API-set aliases | 71 |
 
 ## Architecture and build
 
-This GitHub repository contains the harness, ordered patches, source-level tests and documentation, not a full ReactOS fork. Source is intentionally kept as a separate checkout. The upstream revision is `f931465ce595b06cf24fc3134450cabfffc6bfc9`. Replay of patches 0001–0015 was verified against the exact Phase 3N source tree using `tools/verify-patch-replay.sh`. See the handoff for reconstruction from this pin.
+This GitHub repository contains the harness, ordered patches, source-level tests and documentation, not a full ReactOS fork. Source is intentionally kept as a separate checkout. The upstream revision is `f931465ce595b06cf24fc3134450cabfffc6bfc9`. Replay of patches 0001–0016 was verified against the exact Phase 3O source tree using `tools/verify-patch-replay.sh`. See the handoff for reconstruction from this pin.
 
 The initial Linux Mint AMD64 build used a project-local Ubuntu 24.04 toolchain, CMake/Ninja, MinGW-w64 GCC 13 and QEMU/KVM. The experimental `DLL_EXPORT_VERSION=0x600` setting resolves a link-time dependency in the distribution's MinGW runtime; it does not make the kernel equivalent to Windows Vista or later.
 

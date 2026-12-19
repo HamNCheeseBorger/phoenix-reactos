@@ -1,0 +1,12 @@
+kernel32: 1302 -> 1305 named exports, all 1302 previous name/ordinal offsets preserved
+  new [1304] CompareObjectHandles
+  new [1302] QueryInterruptTimePrecise
+  new [1303] QueryUnbiasedInterruptTimePrecise
+ntdll: 1833 -> 1837 named exports, all 1833 previous name/ordinal offsets preserved
+  new [1835] NtPhoenixCompareObjectHandles
+  new [1833] NtPhoenixQueryInterruptTimePrecise
+  new [1836] ZwPhoenixCompareObjectHandles
+  new [1834] ZwPhoenixQueryInterruptTimePrecise
+Native syscall list: 306 -> 308 entries; exact prefix retained
+    SVC_(PhoenixQueryInterruptTimePrecise, 2)
+    SVC_(PhoenixCompareObjectHandles, 2)
