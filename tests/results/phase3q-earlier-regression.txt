@@ -1,0 +1,954 @@
+===== Phase 3A =====
+PHOENIX PHASE3A REGRESSION (process 64-bit)
+K32EnumProcessModules includes executable         PASS
+K32EnumProcessModules rejects invalid handle      PASS
+K32GetMappedFileNameW finds executable            PASS
+K32GetMappedFileNameW rejects invalid pointer     PASS
+K32GetModuleFileNameExA matches module name       PASS
+K32GetModuleFileNameExW matches module name       PASS
+K32GetModuleInformation genuine image bounds      PASS
+K32GetModuleInformation small buffer rejected     PASS
+K32GetPerformanceInfo page size and totals        PASS
+K32GetPerformanceInfo small buffer rejected       PASS
+K32GetProcessMemoryInfo working set present       PASS
+K32GetProcessMemoryInfo small buffer rejected     PASS
+ResolveLocaleName en-US round trip                PASS
+ResolveLocaleName handles too-small buffer        PASS
+ResolveLocaleName rejects invalid locale          PASS
+Stack limits contain current stack variable       PASS
+Stack low bound matches reserved allocation       PASS
+Worker thread has independent stack limits        PASS
+SRW try acquires unlocked lock                    PASS
+SRW try fails on lock held by other thread        PASS
+SRW try reacquires released lock                  PASS
+GetThreadGroupAffinity real group-zero mask       PASS
+GetThreadGroupAffinity null output rejected       PASS
+GetThreadGroupAffinity invalid handle fails       PASS
+SUMMARY pass=24 fail=0 skip=0
+COMPLETE
+
+===== Phase 3B =====
+PHOENIX PHASE3B (process 64-bit)
+Guest CPUs=1 active mask=0x1
+GetFirmwareType reports BIOS test boot              PASS
+GetFirmwareType rejects null output                 PASS
+Native class 90 BIOS and V1 size                    PASS
+Native class 90 reports required size               PASS
+Maximum count matches UP supported CPU limit        PASS
+Maximum all groups equals group zero                PASS
+Maximum invalid group rejected                      PASS
+Maximum group count reflects kernel model           PASS
+Group size negotiation                              PASS
+Group tiny buffer unchanged                         PASS
+  Group bytes=80 cores=0 groups=1 packages=0 numa=0
+Group records match system mask                     PASS
+Core size negotiation                               PASS
+Core tiny buffer unchanged                          PASS
+  Core bytes=48 cores=1 groups=0 packages=0 numa=0
+Core records match system mask                      PASS
+NUMA size negotiation                               PASS
+NUMA tiny buffer unchanged                          PASS
+  NUMA bytes=48 cores=0 groups=0 packages=0 numa=1
+NUMA records match system mask                      PASS
+Package size negotiation                            PASS
+Package tiny buffer unchanged                       PASS
+  Package bytes=48 cores=0 groups=0 packages=1 numa=0
+Package records match system mask                   PASS
+All supported size negotiation                      PASS
+All supported tiny buffer unchanged                 PASS
+  All supported bytes=224 cores=1 groups=1 packages=1 numa=1
+All supported records match system mask             PASS
+Null length rejected                                PASS
+Unknown relationship rejected                       PASS
+Unimplemented cache info honestly rejected          PASS
+SUMMARY pass=26 fail=0 skip=0
+COMPLETE
+
+===== Phase 3C =====
+PHOENIX PHASE 3C (process 64-bit)
+Create disposable registry test root                  PASS
+Create target and write test value                    PASS
+NtOpenKeyEx options zero opens existing key           PASS
+Opened key returns genuine stored value               PASS
+Query-only handle cannot write                        PASS
+ZwOpenKeyEx native alias works                        PASS
+Invalid registry open options rejected                PASS
+Unimplemented privileged backup open rejected         PASS
+Missing key is not created by open                    PASS
+Query absolute target registry path                   PASS
+Create disposable registry symbolic link              PASS
+Set symbolic link to real target path                 PASS
+Normal extended open follows symbolic link            PASS
+Followed link reaches correct target value            PASS
+OPEN_LINK opens the link object itself                PASS
+Link object returns original REG_LINK data            PASS
+Reserve three pages                                   PASS
+Commit two pages                                      PASS
+  First flags=43 second=0 reserved=0 invalid=0
+Multi-page query succeeds and preserves addresses     PASS
+Touched private page valid with actual RW protection  PASS
+Untouched committed page not resident                 PASS
+Reserved page invalid, no bogus attributes            PASS
+Out-of-user-range address invalid                     PASS
+Touching second page changes its residency            PASS
+Read-only protection reflected after protect          PASS
+Native class 4 fills result and returns length        PASS
+Unsupported class no longer pretends success          PASS
+Malformed array size rejected                         PASS
+Invalid process handle rejected                       PASS
+Obtain process handle without query permission        PASS
+Working-set query enforces access rights              PASS
+Create and map a shared page                          PASS
+  Mapped flags=8043
+Touched mapped page reports valid and RW protection   PASS
+Decommitted page no longer valid                      PASS
+Released private allocation no longer valid           PASS
+Create disposable suspended child process             PASS
+Touch remote process private allocation               PASS
+  Remote flags=43
+Remote process residency and protection returned      PASS
+SUMMARY pass=38 fail=0 skip=0
+COMPLETE
+
+===== Phase 3D =====
+PHOENIX PHASE 3D (process 64-bit)
+GetSystemTimePreciseAsFileTime export                 PASS
+NtQuerySystemTimePrecise export                       PASS
+ZwQuerySystemTimePrecise export                       PASS
+Precise output is valid UTC FILETIME                  PASS
+Native syscall writes actual UTC                      PASS
+Native Zw alias writes actual UTC                     PASS
+  Null pointer status=c0000005
+Native syscall rejects null pointer                   PASS
+  Invalid high pointer status=c0000005
+Native syscall rejects kernel-range pointer           PASS
+Allocate inaccessible user-mode page                  PASS
+  Inaccessible page status=c0000005
+Native syscall rejects inaccessible page              PASS
+QPC frequency available                               PASS
+  Same coarse tick pairs=20000, advancing pairs=16348, backward=0, outside=0
+Precise clock advances within coarse ticks            PASS
+No backward clock steps during tight loop             PASS
+Precise clock remains near coarse UTC                 PASS
+  Sleep UTC delta=2412770, QPC delta=2423073 (100ns)
+Clock follows elapsed counter time across sleep       PASS
+  Cross-CPU test not applicable to single visible CPU
+SUMMARY pass=15 fail=0 skip=0
+COMPLETE
+
+===== Phase 3E =====
+PHOENIX PHASE 3E (process 64-bit)
+DiscardVirtualMemory export                              PASS
+Native Nt/Zw discard exports                             PASS
+Working set query export                                 PASS
+Allocate 4 committed RW private pages                    PASS
+Touched pages resident before discard                    PASS
+  Discard middle pages error=0
+Discard middle pages succeeds                            PASS
+Discarded pages no longer resident                       PASS
+Neighboring pages stay resident and unchanged            PASS
+Discarded range still committed RW, same allocation      PASS
+Phoenix demand-zero backing observed on re-access        PASS
+Discarded pages writable and resident again              PASS
+Reject unaligned address without changing data           PASS
+Reject non-page-multiple size, preserve data             PASS
+Reject zero-size range                                   PASS
+Reject overflow/invalid range                            PASS
+Set one page read-only                                   PASS
+Mixed protection rejected for entire range               PASS
+Lock one page in memory                                  PASS
+Locked page rejects whole discard atomically             PASS
+Original VirtualLock can still be released               PASS
+Native syscall works on own private page                 PASS
+Native Zw alias discards backing                         PASS
+Repeated write/discard cycles reclaim residency          PASS
+Release allocation after discarded pages                 PASS
+Reserve uncommitted private allocation                   PASS
+Commit only middle two pages                             PASS
+Uncommitted tail rejects discard atomically              PASS
+Explicitly committed partial reservation discards        PASS
+Partial commitment survives discard                      PASS
+Refault explicit committed page                          PASS
+Release partial reservation                              PASS
+Allocate untouched committed region                      PASS
+Untouched committed page stays nonresident               PASS
+Mixed resident/untouched discard succeeds                PASS
+Map shared memory view                                   PASS
+Mapped view rejected and content unchanged               PASS
+Allocate range spanning multiple page tables             PASS
+Discard across paging-table boundaries                   PASS
+All discarded pages are nonresident                      PASS
+Refault across page tables and release                   PASS
+SUMMARY pass=40 fail=0 skip=0
+COMPLETE
+
+===== Phase 3F =====
+PHOENIX PHASE 3F (process 64-bit)
+SetDefaultDllDirectories exported                           PASS
+Add/RemoveDllDirectory exported                             PASS
+SetDllDirectoryW and native LdrLoadDll available            PASS
+Fixture executable started from absolute FAT path           PASS
+Set distinct current directory                              PASS
+Set controlled PATH                                         PASS
+Legacy search loads CWD fixture before opt-in               PASS
+Legacy search loads PATH fixture before opt-in              PASS
+CWD fixture unloaded before restricted tests                PASS
+PATH fixture unloaded before restricted tests               PASS
+Reject zero process policy flags                            PASS
+Reject dependency-only process flag                         PASS
+Reject unknown process flag                                 PASS
+Enable user-directory-only policy with no directories       PASS
+  Rejected load LastError=126
+Empty restricted search cannot load CWD fixture             PASS
+  Rejected load LastError=126
+Empty restricted search cannot load PATH fixture            PASS
+  Rejected load LastError=126
+Empty explicit datafile search cannot use CWD               PASS
+  Native load status=c0000135
+Native default load observes empty restricted policy        PASS
+Reject relative AddDllDirectory                             PASS
+Reject invalid/null directory cookie                        PASS
+  Rejected load LastError=87
+Reject DLL_LOAD_DIR with bare filename                      PASS
+  Rejected load LastError=87
+Reject altered-search with modern flags                     PASS
+Add absolute user directory                                 PASS
+Default USER_DIRS finds user fixture                        PASS
+  Rejected load LastError=126
+Explicit APP_DIR excludes USER_DIRS                         PASS
+  Rejected load LastError=126
+Explicit SYSTEM32 excludes CWD/PATH fixture                 PASS
+  Rejected load LastError=126
+Restricted LoadLibraryA obeys policy                        PASS
+Restricted datafile resolves in user directory              PASS
+Set process DEFAULT_DIRS policy                             PASS
+App directory takes precedence over user/CWD/PATH           PASS
+Explicit USER_DIRS overrides default precedence             PASS
+  Rejected load LastError=126
+Default policy still excludes CWD                           PASS
+  Rejected load LastError=126
+Default policy still excludes PATH                          PASS
+  Native load status=c0000135
+Native default loader excludes PATH                         PASS
+Ordinary dependent DLL loaded from user directory           PASS
+Static forwarded import resolves permitted target           PASS
+Load forwarder-only library                                 PASS
+Dynamic forwarder cannot load CWD-only target               PASS
+Absolute DLL_LOAD_DIR allows local dependency               PASS
+Explicit DLL_LOAD_DIR flows through static forwarder        PASS
+Remove user directory                                       PASS
+Removed cookie cannot be reused                             PASS
+  Rejected load LastError=126
+Removed directory no longer contributes to search           PASS
+SetDllDirectory participates in modern USER_DIRS            PASS
+SetDllDirectory fixture selected                            PASS
+Clear SetDllDirectory                                       PASS
+  Rejected load LastError=126
+Clearing SetDllDirectory removes user token                 PASS
+Add second directory produces fresh cookie                  PASS
+Remove second directory                                     PASS
+Reject zero reset after policy enabled                      PASS
+  Rejected load LastError=126
+Failed reset does not restore legacy search                 PASS
+Create concurrent add/remove and load threads               PASS
+Concurrent search snapshots finish without wrong marker     PASS
+SUMMARY pass=53 fail=0 skip=0
+COMPLETE
+
+===== Phase 3G =====
+PHOENIX PHASE 3G (process 64-bit)
+All four public information APIs exported                    PASS
+Native thread/process query/set and working-set APIs available PASS
+Initial process memory priority is normal                    PASS
+Initial thread inherits normal                               PASS
+Set process default low                                      PASS
+Process getter reports new default                           PASS
+Current unoverridden thread inherits process default         PASS
+Native ProcessPagePriority returns same value and length     PASS
+Native ThreadPagePriority returns inherited value and length PASS
+Fault distinct file-backed pages at inherited low priority   PASS
+Create independent suspended worker                          PASS
+New worker inherits the current process default              PASS
+Set worker override to very low                              PASS
+Worker override differs from main thread                     PASS
+Change process default to medium                             PASS
+Worker retains explicit priority, main inherits change       PASS
+Resume worker with independent page priority                 PASS
+Worker verifies priority and faults its distinct mapped file PASS
+Set main thread explicit below-normal                        PASS
+Return process default to normal                             PASS
+Explicit main-thread priority persists                       PASS
+Native thread priority 1 roundtrip                           PASS
+Native thread priority 2 roundtrip                           PASS
+Native thread priority 3 roundtrip                           PASS
+Native thread priority 4 roundtrip                           PASS
+Native thread priority 5 roundtrip                           PASS
+Native process setter observable through public API          PASS
+Explicit normal thread unaffected by process change          PASS
+Restore process default                                      PASS
+CPU process priority class remains unchanged                 PASS
+CPU thread scheduling priority remains unchanged             PASS
+Open limited query process/thread handles                    PASS
+Limited process query succeeds                               PASS
+Limited thread query succeeds                                PASS
+Limited process handle cannot set priority                   PASS
+Limited thread handle cannot set priority                    PASS
+Full-query-only process handle can query                     PASS
+Full-query-only thread handle can query                      PASS
+Open set-only process handle                                 PASS
+Set-only process handle cannot query                         PASS
+Open set-only thread handle                                  PASS
+Set-only thread handle cannot query                          PASS
+Reject thread priority zero                                  PASS
+Reject process priority zero                                 PASS
+Reject out-of-range thread priority                          PASS
+Reject out-of-range process priority                         PASS
+Reject short set length                                      PASS
+Reject oversized query length                                PASS
+Reject null output                                           PASS
+Reject null input                                            PASS
+Reject kernel-range buffer without faulting                  PASS
+Reject misaligned buffer                                     PASS
+Reject invalid process/thread handles                        PASS
+Reject unsupported thread power policy                       PASS
+Reject unsupported process power policy                      PASS
+Reject unknown information class                             PASS
+Allocate inaccessible buffer                                 PASS
+Native page-priority setter rejects unreadable buffer        PASS
+Native page-priority query rejects unwritable buffer         PASS
+Rejected changes leave both priorities unchanged             PASS
+ProcessMachineTypeInfo reports native AMD64 kernel and user  PASS
+Machine information rejects truncated buffer                 PASS
+Machine information rejects invalid handle                   PASS
+Create separate suspended AMD64 child                        PASS
+Child initially has independent normal process memory priority PASS
+Set child process memory priority without affecting parent   PASS
+Child initial thread inherits child process setting          PASS
+Query independent child machine type                         PASS
+SUMMARY pass=68 fail=0 skip=0
+COMPLETE
+
+===== Phase 3H =====
+PHOENIX PHASE 3H AppModel (64-bit)
+PackageIdFromFullName export                                      PASS
+PackageFamilyNameFromFullName export                              PASS
+PackageNameAndPublisherIdFromFamilyName export                    PASS
+GetPackagesByPackageFamily export                                 PASS
+GetPackagePathByFullName export                                   PASS
+GetCurrentPackageFullName export                                  PASS
+GetCurrentPackageFamilyName export                                PASS
+GetCurrentPackagePath export                                      PASS
+Basic identity sizing is exact bytes                              PASS
+LONG-returning sizing preserves LastError                         PASS
+Short ID buffer rejected with required byte count                 PASS
+Short ID leaves buffer untouched                                  PASS
+Parse fills ABI-sized PACKAGE_ID                                  PASS
+Basic identity architecture and version                           PASS
+Basic identity reserved and publisher certificate fields empty    PASS
+All returned strings live inside caller buffer                    PASS
+Name resource and publisher ID match                              PASS
+ID exact output does not touch following canary                   PASS
+Nonzero buffer capacity without buffer rejected                   PASS
+Unknown parse flags rejected                                      PASS
+Missing size pointer rejected                                     PASS
+Null name rejected                                                PASS
+Full identity cannot authenticate an undeployed package           PASS
+x86 syntax recognized                                             PASS
+arm syntax recognized                                             PASS
+arm64 syntax recognized                                           PASS
+neutral/bundle syntax recognized                                  PASS
+x86a64 syntax recognized without advertising execution            PASS
+Ordinal case-insensitive architecture and publisher ID            PASS
+Maximum version accepted; empty resource is a NUL string          PASS
+Name too short                                                    PASS
+Illegal slash in name                                             PASS
+Illegal space in name                                             PASS
+Reserved device name                                              PASS
+Reserved device prefix                                            PASS
+Trailing dot                                                      PASS
+Reserved punycode prefix                                          PASS
+Reserved punycode segment                                         PASS
+Version overflow                                                  PASS
+Missing version field                                             PASS
+Extra version field                                               PASS
+Nondecimal version                                                PASS
+Negative version                                                  PASS
+Empty version field                                               PASS
+Unknown architecture                                              PASS
+Malformed resource                                                PASS
+Short publisher                                                   PASS
+Forbidden publisher character                                     PASS
+Extra field                                                       PASS
+Unicode outside grammar                                           PASS
+Missing separators                                                PASS
+Family sizing uses characters including NUL                       PASS
+Short family output untouched                                     PASS
+Full name converts to correct family                              PASS
+Overlapping input and output supported by captured name           PASS
+Family split reports both required lengths                        PASS
+Short one of two outputs writes neither string                    PASS
+Split returns independent exact name and publisher ID             PASS
+Malformed family rejected                                         PASS
+Null family rejected                                              PASS
+Family missing length rejected                                    PASS
+Maximum 127-character full name and 64-character family           PASS
+Maximum package ID fits and parses                                PASS
+Valid uninstalled family enumeration succeeds empty               PASS
+Successful empty query preserves LastError                        PASS
+Empty catalog ignores surplus result buffers                      PASS
+Enumeration rejects missing names buffer with capacity            PASS
+Invalid family not confused with empty result                     PASS
+Enumeration requires count and length pointers                    PASS
+Valid undeployed path query returns not found                     PASS
+Undeployed path query leaves output untouched                     PASS
+Malformed full name path query fails validation                   PASS
+Path requires length                                              PASS
+Current query 0 reports no package with no buffer                 PASS
+Current query 0 preserves output and length                       PASS
+Current query 0 rejects null length                               PASS
+Current query 1 reports no package with no buffer                 PASS
+Current query 1 preserves output and length                       PASS
+Current query 1 rejects null length                               PASS
+Current query 2 reports no package with no buffer                 PASS
+Current query 2 preserves output and length                       PASS
+Current query 2 rejects null length                               PASS
+Allocated two-page boundary fixture                               PASS
+Inaccessible following page                                       PASS
+Maximum identity at page boundary never overreads                 PASS
+Unterminated overlong identity rejected without overread          PASS
+Inaccessible input rejected by protected capture                  PASS
+Inaccessible output rejected by protected copy                    PASS
+Inaccessible length pointer rejected by protected query           PASS
+SUMMARY pass=89 fail=0 skip=0
+COMPLETE
+
+===== Phase 3I =====
+Phoenix ReactOS Phase 3I native AMD64 resolver
+PASS ws2_32 loaded
+INFO export addresses W=000007ffa6003fba A=000007ffa60041c3 freeW=000007ffa60032c9 freeA=000007ffa6003de2 cancel=000007ffa6003e5a result=000007ffa6003f48
+PASS six callable exports
+PASS startup required
+PASS WSAStartup
+PASS IPv4 numeric result
+PASS IPv4 canonical name
+PASS IPv6 numeric result
+PASS dual-family localhost
+PASS dual-family wildcard
+PASS ANSI synchronous IPv4
+PASS ANSI canonical encoding
+PASS invalid numeric host rejected
+PASS port overflow rejected
+PASS provider GUID unsupported
+PASS unsupported namespace rejected
+PASS unsupported flags rejected
+PASS invalid input returns WSAEFAULT
+PASS null overlapped result rejected
+PASS null cancellation handle rejected
+PASS synchronous zero deadline
+PASS synchronous finite deadline
+PASS event submission pending
+PASS event terminal signal
+PASS event terminal data
+PASS completed token rejected
+PASS callback submission pending
+PASS callback terminal signal
+PASS callback terminal data
+PASS callback exactly once
+PASS async zero deadline pending
+PASS async zero deadline terminal
+PASS expired token rejected
+PASS independent submissions
+PASS first captured inputs
+PASS second independent inputs
+INFO cancellation wins=32 completion wins=0
+PASS cancellation wins observed
+PASS one valid terminal race outcome each
+PASS stale tokens never affect newer operation
+PASS no late result or status overwrite
+PASS WSACleanup
+SUMMARY pass=40 fail=0
+COMPLETE
+
+===== Phase 3J =====
+Phoenix ReactOS Phase 3J native AMD64 power-request lifecycle
+PASS three Win32 exports and native query
+PASS initial aggregate empty
+PASS initial session empty
+PASS null context rejected
+PASS bad version rejected
+PASS bad flags rejected
+PASS detailed reason explicitly unsupported
+PASS null reason rejected
+PASS empty reason rejected
+PASS unterminated bounded reason rejected
+PASS unreadable context rejected
+PASS unreadable reason rejected
+PASS real request handle created
+PASS reason captured independently
+PASS initial request counts zero
+PASS invalid type rejected
+PASS away mode unsupported
+PASS execution required unsupported
+PASS clear underflow rejected
+PASS display set
+PASS global and session display state
+PASS second display set
+PASS system set
+PASS counts reflect sets
+PASS both aggregate flags
+PASS one clear leaves display set
+PASS independent object
+PASS clearing first leaves other object
+PASS close active second object
+PASS display retired on last close
+PASS stale handle rejected
+PASS wrong object type rejected
+PASS duplicate retains object
+PASS query-only duplicate
+PASS query-only handle can read
+PASS query-only handle cannot modify
+PASS original close retains duplicate state
+PASS duplicate observes shared counts
+PASS 400 balanced concurrent set/clear pairs
+PASS last duplicate close retires system
+PASS short native state output rejected
+PASS unexpected native state input rejected
+PASS child request process launched
+PASS child request visible system-wide
+PASS child exits without explicit close
+PASS process exit retires outstanding request
+SUMMARY pass=46 fail=0 skip=0
+COMPLETE
+
+===== Phase 3K =====
+Phoenix ReactOS Phase 3K native AMD64 file-backed prefetch
+PASS Win32 native transport and working-set exports
+PASS deterministic data file opened
+PASS read-only data section created
+PASS two independent file-offset views mapped
+PASS cold first and second views not in working set
+PASS zero count rejected
+PASS nonzero flags rejected
+PASS null array rejected
+PASS excessive count rejected
+PASS invalid process handle rejected
+PASS wrong object type rejected
+PASS query-only handle created
+PASS query-only process handle denied
+PASS read-only process handle created
+PASS unreadable descriptor array rejected
+PASS descriptor boundary guard setup
+PASS partially inaccessible array rejected
+PASS zero length rejected
+PASS low address rejected
+PASS kernel address rejected
+PASS overflow rejected
+PASS excessive total bytes rejected
+PASS cross-view range rejected
+PASS private demand-zero region explicitly unsupported
+PASS unsupported private page not touched
+PASS pagefile-backed mapping explicitly unsupported
+PASS mapped no-access protection applied
+PASS inaccessible mapped range rejected
+PASS restore mapped protection
+PASS mixed valid/unsupported batch rejected before I/O
+PASS discontiguous section prefetch with VM_READ
+PASS prefetch does not map first range into working set
+PASS prefetch does not map second range into working set
+PASS neighbor page remains unmapped
+PASS repeat native prefetch succeeds for warm pages
+PASS repeat native prefetch still leaves target VA unmapped
+PASS first prefetched range contains correct file bytes
+PASS second nonzero file-offset range has correct bytes
+PASS ordinary read now maps pages
+PASS file data unaffected by prefetch
+PASS remote mapping child launched
+PASS child mapped independent file-offset view
+PASS child range initially unmapped
+PASS foreign process prefetch via VM_READ
+PASS foreign target VA stays unmapped
+PASS child reads matching byte and exits
+PASS unmap first view
+PASS unmap second view
+PASS released view no longer accepted
+SUMMARY pass=49 fail=0 skip=0
+COMPLETE
+
+===== Phase 3L =====
+PASS native x64 build
+PASS all public/native exports and raw Win32k stub resolve
+PASS hardware NX is enabled
+PASS DEP query accurately reports enabled permanent
+PASS DEP output padding initialized
+PASS DEP disabling is explicitly refused
+PASS immutable DEP setting not falsely accepted
+PASS DEP remains enabled
+PASS initial Win32k restriction inactive
+PASS raw GUI syscall succeeds in unrestricted parent
+PASS zero setting is a benign no-op before lock
+PASS native query agrees with public API
+PASS unsupported ASLR query leaves buffer untouched
+PASS unsupported dynamic code set refused
+PASS unsupported CFG query refused
+PASS unsupported policy mask refused
+PASS audit flag refused
+PASS reserved flag refused
+PASS invalid set selector refused
+PASS short native query buffer refused
+PASS long native setter buffer refused
+PASS public SIZE_T overflow refused
+PASS null query buffer refused
+PASS invalid user output address refused
+PASS invalid user input address refused
+PASS read-only query output refused
+PASS aligned inaccessible query and set refused
+PASS DEP output crossing inaccessible boundary refused without partial result
+PASS validation did not change restriction
+PASS invalid handle refused
+PASS non-process handle refused
+PASS limited process handle created
+PASS query access enforced
+PASS query-only process handle created
+PASS query-only handle can read DEP
+PASS isolated restriction child launched
+PASS child published results while alive
+PASS child starts unrestricted
+PASS child raw native GUI call works before restriction
+PASS child sets irreversible restriction
+PASS child reads actual enabled policy
+PASS child direct Win32k syscall denied
+PASS child native non-GUI clock still works
+PASS setting enabled state again succeeds
+PASS public attempt to clear denied
+PASS native attempt to clear denied
+PASS child state remains enabled
+PASS child raw GUI call still denied
+PASS new thread shares enforcement
+PASS audit bit refused even after lockdown
+PASS unsupported request preserves state
+RAW blocked dispatch values: c0000022 c0000022 new-thread=c0000022
+PASS remote query reads actual child policy
+PASS remote DEP query accurate
+PASS native remote mutation refused
+PASS parent remains unrestricted
+PASS parent raw GUI call still succeeds
+PASS restricted child exits normally
+SUMMARY pass=57 fail=0 skip=0
+COMPLETE
+
+===== Phase 3M =====
+PASS both runtime exception exports resolved
+PASS not allowlisted
+PASS null path
+PASS unreadable path
+PASS relative path
+PASS UNC path
+PASS parent traversal
+PASS alternate stream
+PASS non DLL
+PASS wrong registry type written
+PASS wrong registry type rejected
+PASS allowlist value created
+PASS register null context
+PASS register idempotently with case variant
+PASS no DLL loaded during registration
+PASS wrong context cannot remove
+PASS unregister case insensitively
+PASS duplicate register did not add slot
+PASS 16 distinct registrations
+PASS bounded registration table
+PASS all registrations removed
+PASS table reusable
+PASS revoke allowlist
+PASS unregister revoked module
+PASS restore allowlist
+INFO child normal wait=0 exit=00000000
+PASS normal child exits
+PASS normal exit does not dispatch
+INFO child crash wait=0 exit=e1234567
+PASS unhandled exception exits
+INFO trace bytes=45: decline
+claim
+signature0
+signature1
+debugger
+
+PASS actual out of process event, signatures, debugger, first claimant
+INFO child unregister wait=0 exit=e1234567
+PASS unregistered child exception exits
+PASS unregistered child does not dispatch
+INFO child revoked wait=0 exit=e1234567
+PASS revoked child exception exits
+PASS allowlist revalidated at dispatch
+PASS restore allowlist for additional cases
+INFO child thread wait=0 exit=e1234567
+PASS secondary thread unhandled exception terminates process
+INFO trace bytes=45: decline
+claim
+signature0
+signature1
+debugger
+
+PASS secondary thread dispatched real callbacks
+INFO child filter wait=0 exit=e1234567
+PASS custom top-level filter retains disposition
+PASS custom top-level filter prevents dispatch
+INFO child restricted wait=0 exit=e1234567
+PASS restricted process exits with original exception
+PASS restricted process cannot dispatch unrestricted helper
+INFO child timeout wait=0 exit=e1234567
+PASS hung callback is bounded and faulting child exits
+INFO trace bytes=5: hang
+
+PASS timeout prevents further callbacks
+SUMMARY pass=42 fail=0
+
+===== Phase 3N =====
+PASS set poison current directory
+INFO host X:\reactos\system32\kernel32.dll
+PASS synch routes to trusted kernel32
+INFO host X:\reactos\System32\combase.dll
+PASS HSTRING routes to trusted combase
+PASS runtime and string contracts share host
+PASS poison contract and host not selected
+PASS case-insensitive suffixless alias
+PASS known contract module handle identity
+PASS unknown exact contract not guessed
+PASS all three wait exports
+PASS all four HSTRING exports
+PASS all four Ro exports
+PASS missing export remains missing
+PASS Vista shim and native wait share the same exported implementation
+PASS Vista shim and native wakes share the same exported implementation
+PASS mismatch immediate size 1
+PASS mismatch immediate size 2
+PASS mismatch immediate size 4
+PASS mismatch immediate size 8
+PASS equal zero timeout
+PASS equal finite timeout
+PASS finite timeout actually waited
+PASS invalid size zero
+PASS invalid size three
+PASS invalid size sixteen
+PASS invalid native-size high bits
+PASS null address
+PASS null comparison
+PASS unreadable address
+PASS unreadable comparison
+PASS wake not credited to future wait
+PASS successful mismatch preserves last error
+PASS all waiters started
+PASS all waiters initially blocked
+PASS native single wake releases exactly one wrapper waiter
+PASS single wake leaves other address blocked
+PASS wake all releases remaining matching waiter
+PASS wake all leaves other address blocked
+PASS other address independently wakes
+PASS repeated timeout cleanup and wake on empty queue
+PASS slot cleanup after wakes
+PASS native exports
+PASS native timeout status
+PASS native mismatch success
+PASS creates copied embedded-NUL string
+PASS copy independent of original, exact length and terminator
+PASS delete copied string
+PASS empty string canonical NULL
+PASS null output rejected
+PASS null nonempty source rejected
+PASS reference string
+PASS reference uses caller storage
+PASS delete reference
+PASS nonterminated reference rejected
+PASS initialize STA
+PASS repeat STA increments apartment
+PASS incompatible apartment rejected
+PASS missing activation factory fails
+PASS missing runtime class fails
+PASS MTA after balanced STA teardown
+PASS static DLL import through three contracts
+PASS static imports execute genuine APIs
+PASS forward fixture loads
+PASS forward through synch contract
+PASS forward through HSTRING contract
+PASS second alias retains host reference
+SUMMARY pass=65 fail=0
+COMPLETE
+
+===== Phase 3O =====
+PASS native 64-bit process
+PASS set current directory to synthetic shadow
+PASS realtime alias resolves to already loaded kernel32
+PASS handle alias resolves to same kernel32
+PASS curated alias bypasses poison DLL
+PASS unmapped adjacent realtime contract not guessed
+PASS all real Win32 exports
+PASS all native transport exports
+PASS interrupt time near authoritative boot-relative counter
+PASS unbiased active-state clock is positive and near interrupt time
+PASS native biased query writes actual time
+PASS native Zw alias queries unbiased clock
+PASS native invalid mode rejects before writing
+PASS native null output rejected
+PASS native high/kernel-range output rejected
+PASS allocate inaccessible output page
+PASS native inaccessible output fails
+PASS allocate read-only output page
+PASS native read-only output fails
+INFO same-tick=20000 advanced=14203 backward=0 unbiased-backward=0 outside=0
+PASS precise interrupt time actually advances inside a coarse tick
+PASS precise interrupt clock monotonic in tight loop
+PASS unbiased active-state clock monotonic in tight loop
+PASS interpolation remains bounded near actual coarse clock
+PASS QPC backed by a calibrated frequency
+INFO elapsed wait interrupt=2358451 QPC=2371134 100ns
+PASS interrupt elapsed matches QPC over ordinary wait
+PASS unbiased clock advances during ordinary thread sleep
+PASS process pseudohandle equals itself
+PASS thread pseudohandle equals itself
+PASS process and thread are distinct; valid negative preserves last error
+PASS native distinct-object status
+PASS native same-object status
+PASS native null first handle invalid
+PASS native null second handle invalid
+PASS native equal invalid handles rejected
+PASS user-mode kernel-handle-like value rejected
+PASS Win32 invalid handle returns false and error
+PASS two independently created event objects
+PASS duplicate event handle
+PASS duplicate without requested access
+PASS reopen named event with different granted access
+PASS same event numeric handle
+PASS duplicate event same kernel identity
+PASS zero-access handle same kernel identity
+PASS zero-access duplicate really has zero granted access
+PASS named event reopened same kernel identity
+PASS separately created event differs
+PASS different object types differ
+PASS compare neither signals nor consumes event
+PASS duplicate process pseudohandle into zero-access real handle
+PASS process pseudo and real handle identical object
+PASS duplicate thread pseudohandle into zero-access real handle
+PASS thread pseudo and real handle identical object
+PASS real process and thread handles distinct
+PASS query actual handle and pointer counts
+PASS repeat native comparisons including second-lookup failure
+PASS no object reference or handle leaks over repeated comparisons
+PASS two concurrent comparison threads created
+PASS independent duplicate/compare/close while other threads compare
+PASS concurrent stable-handle identity preserved
+PASS two independent opens of same path
+PASS separate opens are distinct file objects
+PASS duplicate file handle same file object
+PASS create independent handle for close test
+PASS equal closed numeric values are not object identity
+PASS second closed handle yields native validation failure
+PASS duplicated handle retains identity after original closes
+PASS static imports from both exact API sets
+PASS static imports execute actual clock and comparison
+PASS forwarded fixture loads
+PASS forward through realtime contract
+PASS forward through handle contract
+SUMMARY pass=71 fail=0
+COMPLETE
+
+===== Phase 3P =====
+PASS native AMD64 process
+PASS set current directory to synthetic shadow
+PASS exact alias resolves to real powrprof
+PASS curated alias bypasses poison
+PASS unmapped adjacent contract not guessed
+PASS all eight power functions resolve
+PASS active rejects null output
+PASS reserved root rejected
+PASS open native current-user profile
+PASS actual default active ID exists in native profile
+PASS modern active query reads actual native default
+PASS second active GUID allocation distinct but equal
+PASS actual active native policy key exists
+PASS native active policy correct binary layout
+INFO default active video AC=1200 DC=300 disk AC=0 DC=600
+PASS default AC display timeout equals actual registry
+PASS default DC display timeout equals actual registry
+PASS default AC disk timeout equals actual registry
+PASS default DC disk timeout equals actual registry
+PASS active GUID owned by caller LocalFree
+PASS save original active registry data
+PASS create isolated policy A (never overwrite existing)
+PASS create isolated policy B (never overwrite existing)
+PASS write native policy A with different AC and DC values
+PASS write independent native policy B
+PASS select policy A in native registry
+PASS active scheme A discovered without default hardcoding
+PASS stable independent allocation
+PASS A video AC
+PASS A video DC
+PASS A disk AC
+PASS A disk DC
+PASS A sleep AC
+PASS A sleep DC
+PASS AC index uses actual policy
+PASS DC index uses actual policy
+PASS null index output rejected
+PASS size query returns required DWORD and type
+PASS small buffer reports required size and preserves bytes
+PASS oversized buffer writes only four bytes
+PASS type-only query
+PASS non-null buffer with null size rejected
+PASS foreign Windows GUID not relabeled
+PASS wrong subgroup-setting pair rejected
+PASS null scheme rejected
+PASS null subgroup rejected
+PASS null setting rejected
+PASS reserved root rejected for read
+PASS allocate inaccessible caller page
+PASS inaccessible active output returns error
+PASS inaccessible input GUID returns error
+PASS inaccessible size returns error
+PASS inaccessible data output returns error
+PASS allocate read-only caller page
+PASS read-only active output returns error
+PASS read-only value output returns error
+PASS checked copy never changes page protection
+PASS allocate two pages for cross-boundary validation
+PASS cross-page inaccessible output rejected without writing first page
+PASS switch native active ID B with legacy non-NUL string
+PASS new active scheme B has different identity
+PASS B AC/DC reflect independent values
+PASS inactive A remains addressable
+PASS edit selected native policy without API caching
+PASS new AC/DC values observed immediately
+PASS set non-sleep idle action
+PASS hibernate delay not falsely reported as sleep
+PASS disable legacy sleep timeout
+PASS zero idle timeout is real zero
+PASS malformed short policy blob set
+PASS short policy blob rejected
+PASS invalid active policy gives no allocated GUID
+PASS wrong registry type set
+PASS wrong type rejected
+PASS unknown revision fixture set
+PASS unknown policy revision rejected
+PASS restore valid B policy
+PASS unimplemented write AC explicitly fails
+PASS unimplemented write DC explicitly fails
+PASS unimplemented modern selector explicitly fails
+PASS failed writes did not change native value
+PASS failed scheme selector did not change active
+PASS set malformed active numeric string
+PASS malformed active does not silently select 0
+PASS set overflow active ID
+PASS overflow active ID rejected
+PASS set missing active scheme
+PASS missing active scheme not fabricated
+PASS missing inactive scheme rejected
+PASS restore native active policy A for fixture imports
+PASS static contract fixture loads
+PASS static contract reads real selected policy
+PASS forwarder fixture loads
+PASS forwarder resolves real powrprof query
+PASS restore original active profile value
+PASS delete disposable scheme A
+PASS delete disposable scheme B
+SUMMARY pass=96 fail=0
+COMPLETE
+

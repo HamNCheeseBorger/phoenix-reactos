@@ -1,0 +1,6 @@
+Focused loader evidence from offline candidate:
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-shcore-scaling-l1-1-1.dll to X:\reactos\System32\shcore.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-shcore-scaling-l1-1-1.dll to X:\reactos\System32\shcore.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-shcore-scaling-l1-1-1.dll to X:\reactos\System32\shcore.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-shcore-scaling-l1-1-1 to X:\reactos\System32\shcore.dll
+(/dll/win32/kernel32/client/loader.c:464) LoadLibraryExW(api-ms-win-shcore-scaling-l1-1-9.dll) failing with status c0000135

@@ -1,0 +1,8 @@
+All explicitly touched targets built successfully. Initial fixture compiler macro-shadow warning corrected before guest execution.
+[19/265] Linking C shared module dll/ntdll/ntdll.dll
+[203/265] Linking C shared module dll/win32/shcore/shcore.dll
+[223/265] Linking CXX shared module win32ss/win32k.sys
+[259/265] Linking C shared module win32ss/user/user32_vista/user32_vista.dll
+[265/265] Linking C shared module win32ss/user/user32/user32.dll
+d48d692c54ef026377389bb14a96dcf645609c53e4aae1956b01eb0b2b374299  lab/api-live-g4Qrp4Sk/phoenix-api-live.iso
+Live test ISO: lab/api-live-g4Qrp4Sk/phoenix-api-live.iso

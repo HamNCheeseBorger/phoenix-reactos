@@ -1,0 +1,11 @@
+ntdll.dll: 1837 -> 1837 named exports; every prior named ordinal preserved
+shcore.dll: 85 -> 85 named exports; every prior named ordinal preserved
+user32.dll: 755 -> 762 named exports; every prior named ordinal preserved
+  Added GetDpiForMonitorInternal: ordinal 756
+  Added GetDpiForSystem: ordinal 757
+  Added GetDpiForWindow: ordinal 758
+  Added GetProcessDpiAwarenessInternal: ordinal 759
+  Added PhoenixGetMonitorLogicalDpiInternal: ordinal 762
+  Added SetProcessDpiAwarenessContext: ordinal 760
+  Added SetProcessDpiAwarenessInternal: ordinal 761
+user32_vista.dll: 2 -> 2 named exports; every prior named ordinal preserved

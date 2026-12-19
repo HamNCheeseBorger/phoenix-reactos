@@ -22,7 +22,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 
 ## Phase 3 native AMD64 behavior tests
 
-| Source | Guest report | Expected checks at the 3P checkpoint |
+| Source | Guest report | Expected checks at the 3Q checkpoint |
 |---|---|---:|
 | [phase3a-regression.c](phase3a-regression.c) | PHX3A.TXT | 24 |
 | [phase3b-regression.c](phase3b-regression.c) | PHX3B.TXT | 26 |
@@ -40,6 +40,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 | [phase3n-regression.c](phase3n-regression.c) | PHX3N.TXT | 65 |
 | [phase3o-regression.c](phase3o-regression.c) | PHX3O.TXT | 71 |
 | [phase3p-regression.c](phase3p-regression.c) | PHX3P.TXT | 96 |
+| [phase3q-regression.c](phase3q-regression.c) | PHX3Q.TXT | 86 |
 
 The later suites are separate native PE32+ programs. Compile older suites using the project-local `x86_64-w64-mingw32-gcc -O2 -Wall -static` convention and put them on a freshly created FAT12 test floppy. For example, from the harness root:
 
@@ -171,3 +172,13 @@ cmd /k a:\phx3p.exe a:\phx3p.txt
 ~~~
 
 Wait for the prompt, stop the guest and extract PHX3P.TXT. [96 new](results/phase3p-regression.txt), [723 earlier](results/phase3p-earlier-regression.txt), [NX](results/phase3p-nx-rerun.txt), [initial failed guest](results/phase3p-preliminary-regression.txt), [build](results/phase3p-build-evidence.txt), [exports](results/phase3p-export-evidence.txt), [loader](results/phase3p-loader-evidence.txt), [phase report](../docs/phase3p.md). No actual device power state or Windows canonical scheme identity is established.
+
+## Phase 3Q: native system DPI and process registration
+
+Run bash tests/fixtures/phase3q/build.sh. Explicitly build win32k, user32, user32_vista, shcore and ntdll before staging a new LiveCD with tests/build-api-live.sh. Boot an offline, diskless disposable guest with the generated fixture floppy. Run:
+
+~~~text
+cmd /k a:\phx3q.exe a:\phx3q.txt
+~~~
+
+Wait for the prompt, stop guest and extract PHX3Q.TXT. [86 new](results/phase3q-regression.txt), [819 earlier](results/phase3q-earlier-regression.txt), [NX](results/phase3q-nx-rerun.txt), [build](results/phase3q-build-evidence.txt), [exports](results/phase3q-export-evidence.txt), [loader](results/phase3q-loader-evidence.txt), [phase report](../docs/phase3q.md). The synthetic fixture measures GDI and API values, validates rejected buffers and modes, races process registration, and spawns independent child cases. Native 96-DPI single monitor verified, not per-monitor virtualization.

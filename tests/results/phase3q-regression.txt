@@ -1,0 +1,100 @@
+PASS native AMD64 process
+PASS set current directory to poison shadow
+PASS exact alias maps to real shcore
+PASS alias bypasses poison
+PASS unknown version not guessed
+PASS all DPI entry points resolve
+PASS initial native coordinate model is system aware
+PASS pseudo process handle works
+PASS invalid handle rejected without output change
+PASS wrong object handle rejected
+PASS null awareness output rejected
+PASS invalid awareness enum rejected
+PASS negative awareness enum rejected
+PASS unaware explicitly unsupported
+PASS per-monitor awareness explicitly unsupported
+PASS invalid context rejected
+PASS per-monitor v2 context explicitly unsupported
+PASS internal unaware explicitly unsupported
+PASS real screen DC
+PASS screen GDI logical DPI nonzero
+PASS system DPI matches native screen GDI
+PASS primary monitor exists
+PASS native monitor info valid
+PASS real monitor DC
+PASS monitor DC logical DPI nonzero
+PASS effective monitor DPI equals screen logical DPI
+PASS monitor scale matches actual logical DPI
+INFO screen=96,96 monitor=96,96 scale=100
+PASS invalid monitor does not write outputs
+PASS null monitor rejected
+PASS angular DPI explicitly unsupported
+PASS raw DPI explicitly unsupported
+PASS invalid DPI type rejected
+PASS null first output rejected
+PASS null second output rejected
+PASS overlapping output rejected
+PASS invalid monitor scale rejected without write
+PASS null scale output rejected
+PASS allocate two pages
+PASS make second page noaccess
+PASS noaccess awareness output rejected
+PASS noaccess second DPI output leaves first unchanged
+PASS cross-page scale output rejected
+PASS cross-page monitor output rejected
+PASS make second page readonly
+PASS readonly output rejected
+PASS free test pages
+PASS static contract fixture loads
+PASS static imports execute native DPI and unsupported mode
+PASS forwarder fixture loads
+PASS forwarder reaches identical implementation
+PASS create registration race gate
+PASS eight racing threads created
+PASS release race gate
+PASS all racers completed
+INFO race wins=1 denied=7 unexpected=0
+PASS exactly one registration wins
+PASS second setter denied
+PASS legacy setter shares registration state
+PASS context setter shares registration state
+PASS invalid HWND returns zero
+PASS real HWND created
+PASS window DPI equals native system
+PASS real HWND destroyed
+INFO child mode=fresh create=1
+PASS child process created independently
+PASS query real process handle with access
+PASS restricted process handle opened
+PASS restricted process handle denied and output unchanged
+PASS resume child
+PASS child completed
+INFO child mode=fresh exit=0
+PASS child mode contract verified
+INFO child mode=late create=1
+PASS child process created independently
+PASS resume child
+PASS child completed
+INFO child mode=late exit=0
+PASS child mode contract verified
+INFO child mode=legacy create=1
+PASS child process created independently
+PASS resume child
+PASS child completed
+INFO child mode=legacy exit=0
+PASS child mode contract verified
+INFO child mode=context create=1
+PASS child process created independently
+PASS resume child
+PASS child completed
+INFO child mode=context exit=0
+PASS child mode contract verified
+INFO child mode=shim create=1
+PASS child process created independently
+PASS resume child
+PASS child completed
+INFO child mode=shim exit=0
+PASS child mode contract verified
+PASS final awareness remains system native
+SUMMARY pass=86 fail=0
+COMPLETE

@@ -81,3 +81,18 @@ The identical pinned three native x64 images were audited with the actual source
 | Missing named exports in mapped hosts | 0 | 0 |
 
 Remaining API-set references: three power-base and three DPI. The 80% reduction is static reference inventory progress, not browser readiness. Synthetic guest tests prove the specified read-only settings, not full power policy or the browser. No Brave image executed. See [3P audit](../tests/results/phase3p-brave-import-audit.txt) and [phase report](phase3p.md).
+
+## Phase 3Q checkpoint (2026-12-19)
+
+The identical three pinned x64 images were audited using the actual source map. The exact scaling-l1-1-1 contract now resolves to shcore; its three imported functions work for the native system-awareness model, backed by actual logical DPI and shared process registration, not per-monitor/unaware emulation.
+
+| Category | Phase 3P | Phase 3Q |
+|---|---:|---:|
+| Distinct missing direct normal pairs in existing OS DLLs | 0 | 0 |
+| Missing normal + delay OS export references | 29 | 29 |
+| Missing-module import references | 30 | 30 |
+| Unresolved API-set import references | 6 | 3 |
+| Explicitly mapped API-set references | 24 | 27 |
+| Missing named exports in mapped hosts | 0 | 0 |
+
+Remaining API-set references: three power-base. The 90% reduction is static reference inventory progress, not browser readiness. Synthetic offline tests verify the stated native system-DPI subset. No Brave image executed. See [3Q audit](../tests/results/phase3q-brave-import-audit.txt) and [phase report](phase3q.md).

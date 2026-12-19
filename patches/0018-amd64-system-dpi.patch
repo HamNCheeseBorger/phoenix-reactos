@@ -1,0 +1,508 @@
+From e8d9ae4503cfeb7d67535b59d610b936b78f4469 Mon Sep 17 00:00:00 2001
+From: Phoenix ReactOS Development <phoenix-reactos@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 12:08:50 -0600
+Subject: [PATCH] Implement native AMD64 system DPI and process awareness
+ registration
+
+---
+ dll/win32/shcore/CMakeLists.txt          |   4 +
+ dll/win32/shcore/main.c                  |  39 ++++++++-
+ dll/win32/shcore/shcore.spec             |  11 ++-
+ sdk/lib/apisets/phoenix_apisets.inc      |   1 +
+ win32ss/include/phoenix_dpi.h            |   9 ++
+ win32ss/include/phoenix_dpi_user.h       |  27 ++++++
+ win32ss/user/ntuser/simplecall.c         |  80 ++++++++++++++++++
+ win32ss/user/ntuser/win32.h              |   4 +
+ win32ss/user/ntuser/window.c             |   5 ++
+ win32ss/user/user32/user32.spec          |  19 +++--
+ win32ss/user/user32_vista/CMakeLists.txt |   2 +-
+ win32ss/user/user32_vista/dpi.c          | 100 +++++++++++++++++++++++
+ 12 files changed, 289 insertions(+), 12 deletions(-)
+ create mode 100644 win32ss/include/phoenix_dpi.h
+ create mode 100644 win32ss/include/phoenix_dpi_user.h
+
+diff --git a/dll/win32/shcore/CMakeLists.txt b/dll/win32/shcore/CMakeLists.txt
+index 0845dddb..c4831b4b 100644
+--- a/dll/win32/shcore/CMakeLists.txt
++++ b/dll/win32/shcore/CMakeLists.txt
+@@ -19,6 +19,10 @@ if(MSVC)
+ endif()
+ target_link_libraries(shcore crtheap wine wine_dll_canunload)
+ add_importlibs(shcore combase advapi32 advapi32_vista kernel32 ntdll)
++if(ARCH STREQUAL "amd64")
++    include_directories(${REACTOS_SOURCE_DIR}/win32ss/include)
++    add_importlibs(shcore user32)
++endif()
+ add_dependencies(shcore psdk)
+ add_cd_file(TARGET shcore DESTINATION reactos/system32 FOR all)
+ set_wine_module(shcore)
+diff --git a/dll/win32/shcore/main.c b/dll/win32/shcore/main.c
+index 58c285a5..7ddc1d73 100644
+--- a/dll/win32/shcore/main.c
++++ b/dll/win32/shcore/main.c
+@@ -60,7 +60,15 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
+     return TRUE;
+ }
+ 
+-#ifndef __REACTOS__
++#if defined(__REACTOS__) && defined(_M_AMD64)
++#include <phoenix_dpi_user.h>
++BOOL WINAPI GetProcessDpiAwarenessInternal(HANDLE, DPI_AWARENESS *);
++BOOL WINAPI SetProcessDpiAwarenessInternal(DPI_AWARENESS);
++BOOL WINAPI GetDpiForMonitorInternal(HMONITOR, UINT, UINT *, UINT *);
++UINT WINAPI PhoenixGetMonitorLogicalDpiInternal(HMONITOR);
++#endif
++
++#if !defined(__REACTOS__) || defined(_M_AMD64)
+ HRESULT WINAPI GetProcessDpiAwareness(HANDLE process, PROCESS_DPI_AWARENESS *value)
+ {
+     if (GetProcessDpiAwarenessInternal( process, (DPI_AWARENESS *)value )) return S_OK;
+@@ -82,10 +90,39 @@ HRESULT WINAPI GetDpiForMonitor(HMONITOR monitor, MONITOR_DPI_TYPE type, UINT *x
+ 
+ HRESULT WINAPI GetScaleFactorForMonitor(HMONITOR monitor, DEVICE_SCALE_FACTOR *scale)
+ {
++#if defined(__REACTOS__) && defined(_M_AMD64)
++    static const DEVICE_SCALE_FACTOR factors[] = {
++        SCALE_100_PERCENT, SCALE_120_PERCENT, SCALE_125_PERCENT,
++        SCALE_140_PERCENT, SCALE_150_PERCENT, SCALE_160_PERCENT,
++        SCALE_175_PERCENT, SCALE_180_PERCENT, SCALE_200_PERCENT,
++        SCALE_225_PERCENT, SCALE_250_PERCENT, SCALE_300_PERCENT,
++        SCALE_350_PERCENT, SCALE_400_PERCENT, SCALE_450_PERCENT, SCALE_500_PERCENT
++    };
++    UINT dpi, i, best = 0;
++    LONG delta, distance, best_distance = MAXLONG;
++    if (!PhoenixDpiWritable(scale, sizeof(*scale))) return E_INVALIDARG;
++    dpi = PhoenixGetMonitorLogicalDpiInternal(monitor);
++    if (!dpi) return HRESULT_FROM_WIN32(GetLastError());
++    /* Closest representable scale to the actual horizontal logical density.
++     * Compare integer distances exactly, choosing the lower factor on ties. */
++    for (i = 0; i < sizeof(factors)/sizeof(factors[0]); ++i)
++    {
++        delta = (LONG)LOWORD(dpi) * 100 - (LONG)factors[i] * 96;
++        distance = delta < 0 ? -delta : delta;
++        if (distance < best_distance)
++        {
++            best_distance = distance;
++            best = i;
++        }
++    }
++    *scale = factors[best];
++    return S_OK;
++#else
+     FIXME("(%p %p): stub\n", monitor, scale);
+ 
+     *scale = SCALE_100_PERCENT;
+     return S_OK;
++#endif
+ }
+ 
+ DEVICE_SCALE_FACTOR WINAPI GetScaleFactorForDevice(DISPLAY_DEVICE_TYPE device_type)
+diff --git a/dll/win32/shcore/shcore.spec b/dll/win32/shcore/shcore.spec
+index 8aea90e6..29dd5001 100644
+--- a/dll/win32/shcore/shcore.spec
++++ b/dll/win32/shcore/shcore.spec
+@@ -7,14 +7,16 @@
+ @ stub DllGetActivationFactory
+ @ stub -private DllGetClassObject
+ @ stdcall GetCurrentProcessExplicitAppUserModelID(ptr)
+-@ stdcall -stub GetDpiForMonitor(long long ptr ptr)
++@ stdcall -arch=x86_64 GetDpiForMonitor(ptr long ptr ptr)
++@ stdcall -arch=i386,arm,arm64 -stub GetDpiForMonitor(long long ptr ptr)
+ @ stub GetDpiForShellUIComponent
+ @ stdcall GetFeatureEnabledState(long long)
+ # @ stub GetFeatureVariant
+-@ stdcall -stub GetProcessDpiAwareness(long ptr)
++@ stdcall -arch=x86_64 GetProcessDpiAwareness(ptr ptr)
++@ stdcall -arch=i386,arm,arm64 -stub GetProcessDpiAwareness(long ptr)
+ @ stdcall GetProcessReference(ptr)
+ @ stdcall GetScaleFactorForDevice(long)
+-@ stdcall GetScaleFactorForMonitor(long ptr)
++@ stdcall GetScaleFactorForMonitor(ptr ptr)
+ @ stub IStream_Copy
+ @ stdcall IStream_Read(ptr ptr long) _IStream_Read
+ @ stub IStream_ReadStr
+@@ -90,7 +92,8 @@
+ @ stdcall SHUnicodeToAnsi(wstr ptr ptr)
+ @ stdcall SHUnicodeToUnicode(wstr ptr long)
+ @ stdcall SetCurrentProcessExplicitAppUserModelID(wstr)
+-@ stdcall -stub SetProcessDpiAwareness(long)
++@ stdcall -arch=x86_64 SetProcessDpiAwareness(long)
++@ stdcall -arch=i386,arm,arm64 -stub SetProcessDpiAwareness(long)
+ @ stdcall SetProcessReference(ptr)
+ @ stdcall SubscribeFeatureStateChangeNotification(ptr ptr ptr)
+ @ stub UnregisterScaleChangeEvent
+diff --git a/sdk/lib/apisets/phoenix_apisets.inc b/sdk/lib/apisets/phoenix_apisets.inc
+index b5d95cc2..2f56a80b 100644
+--- a/sdk/lib/apisets/phoenix_apisets.inc
++++ b/sdk/lib/apisets/phoenix_apisets.inc
+@@ -6,3 +6,4 @@ PHX_APISET(L"api-ms-win-core-winrt-l1-1-0", L"combase.dll")
+ PHX_APISET(L"api-ms-win-core-realtime-l1-1-1", L"kernel32.dll")
+ PHX_APISET(L"api-ms-win-core-handle-l1-1-0", L"kernel32.dll")
+ PHX_APISET(L"api-ms-win-power-setting-l1-1-0", L"powrprof.dll")
++PHX_APISET(L"api-ms-win-shcore-scaling-l1-1-1", L"shcore.dll")
+diff --git a/win32ss/include/phoenix_dpi.h b/win32ss/include/phoenix_dpi.h
+new file mode 100644
+index 00000000..c467046b
+--- /dev/null
++++ b/win32ss/include/phoenix_dpi.h
+@@ -0,0 +1,9 @@
++/* Private Phoenix system-DPI protocol; not a public Windows ABI. */
++#pragma once
++
++#define PHX_DPI_DECLARE       0xfffe000f
++#define PHX_DPI_QUERY_PROCESS 0xfffe0010
++#define PHX_DPI_QUERY_MONITOR 0xfffe0011
++#define PHX_DPI_QUERY_SYSTEM  0xfffe0012
++#define PHX_DPI_DECLARED      1
++#define PHX_DPI_WINDOW        2
+diff --git a/win32ss/include/phoenix_dpi_user.h b/win32ss/include/phoenix_dpi_user.h
+new file mode 100644
+index 00000000..38b1dd4e
+--- /dev/null
++++ b/win32ss/include/phoenix_dpi_user.h
+@@ -0,0 +1,27 @@
++/* Private user-mode helper. Caller must keep the span mapped and stable,
++ * as AMD64 user-mode exception unwinding is not yet complete. */
++#pragma once
++static __inline BOOL PhoenixDpiWritable(void *Pointer, SIZE_T Size)
++{
++    ULONG_PTR Address = (ULONG_PTR)Pointer, End, Base, Next;
++    MEMORY_BASIC_INFORMATION Info;
++    DWORD Protect;
++    if (!Address || !Size || Size > ~(ULONG_PTR)0 - Address) return FALSE;
++    End = Address + Size;
++    while (Address < End)
++    {
++        if (VirtualQuery((LPCVOID)Address, &Info, sizeof(Info)) != sizeof(Info) ||
++            Info.State != MEM_COMMIT || (Info.Protect & PAGE_GUARD))
++            return FALSE;
++        Protect = Info.Protect & 0xff;
++        if (Protect != PAGE_READWRITE && Protect != PAGE_WRITECOPY &&
++            Protect != PAGE_EXECUTE_READWRITE && Protect != PAGE_EXECUTE_WRITECOPY)
++            return FALSE;
++        Base = (ULONG_PTR)Info.BaseAddress;
++        if (Base > Address || Info.RegionSize > ~(ULONG_PTR)0 - Base) return FALSE;
++        Next = Base + Info.RegionSize;
++        if (Next <= Address) return FALSE;
++        Address = Next;
++    }
++    return TRUE;
++}
+diff --git a/win32ss/user/ntuser/simplecall.c b/win32ss/user/ntuser/simplecall.c
+index 412b9fea..8039e462 100644
+--- a/win32ss/user/ntuser/simplecall.c
++++ b/win32ss/user/ntuser/simplecall.c
+@@ -8,6 +8,7 @@
+  */
+ 
+ #include <win32k.h>
++#include <phoenix_dpi.h>
+ 
+ DBG_DEFAULT_CHANNEL(UserMisc);
+ 
+@@ -293,6 +294,85 @@ NtUserCallOneParam(
+             break;
+         }
+ 
++#ifdef _M_AMD64
++        case PHX_DPI_DECLARE:
++        {
++            PPROCESSINFO Process = PsGetCurrentProcessWin32Process();
++            Result = FALSE;
++            if (Param != 1)
++                EngSetLastError(Param <= 2 ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER);
++            else if (!Process)
++                EngSetLastError(ERROR_NOT_SUPPORTED);
++            else if (Process->PhoenixDpiLock)
++                EngSetLastError(ERROR_ACCESS_DENIED);
++            else
++            {
++                Process->PhoenixDpiLock = PHX_DPI_DECLARED;
++                Result = TRUE;
++            }
++            break;
++        }
++        case PHX_DPI_QUERY_PROCESS:
++        {
++            PEPROCESS Process;
++            NTSTATUS Status;
++            /* All processes use the native system coordinate space. Do not
++             * bypass object type or access checks for a supplied handle. */
++            Result = 0;
++            if (Param)
++            {
++                Status = ObReferenceObjectByHandle((HANDLE)Param,
++                                                   PROCESS_QUERY_INFORMATION,
++                                                   *PsProcessType, UserMode,
++                                                   (PVOID *)&Process, NULL);
++                if (!NT_SUCCESS(Status))
++                {
++                    EngSetLastError(RtlNtStatusToDosError(Status));
++                    break;
++                }
++                ObDereferenceObject(Process);
++            }
++            Result = 1; /* DPI_AWARENESS_SYSTEM_AWARE */
++            break;
++        }
++        case PHX_DPI_QUERY_MONITOR:
++        case PHX_DPI_QUERY_SYSTEM:
++        {
++            PMONITOR Monitor;
++            PPDEVOBJ Device;
++            ULONG X, Y;
++            Result = 0;
++            /* Effective DPI is the system DPI; monitor scale uses that
++             * monitor's logical PDEV. No physical/EDID DPI is inferred. */
++            if (Routine == PHX_DPI_QUERY_MONITOR)
++                Monitor = UserGetMonitorObject((HMONITOR)Param);
++            else
++            {
++                if (Param && !UserGetMonitorObject((HMONITOR)Param))
++                    break;
++                Monitor = UserGetPrimaryMonitor();
++                if (!Monitor) EngSetLastError(ERROR_NOT_SUPPORTED);
++            }
++            if (!Monitor) break;
++            Device = (PPDEVOBJ)Monitor->hDev;
++            if (!Device)
++            {
++                EngSetLastError(ERROR_NOT_SUPPORTED);
++                break;
++            }
++            X = Device->gdiinfo.ulLogPixelsX;
++            Y = Device->gdiinfo.ulLogPixelsY;
++            if (!X || !Y || X > 0xffff || Y > 0xffff)
++            {
++                EngSetLastError(ERROR_NOT_SUPPORTED);
++                break;
++            }
++            /* No user pointers passed into win32k. */
++            Result = X | (Y << 16);
++            break;
++        }
++#endif
++
+         case ONEPARAM_ROUTINE_ENABLEPROCWNDGHSTING:
+         {
+             BOOL Enable;
+diff --git a/win32ss/user/ntuser/win32.h b/win32ss/user/ntuser/win32.h
+index 6f627bf8..27d89175 100644
+--- a/win32ss/user/ntuser/win32.h
++++ b/win32ss/user/ntuser/win32.h
+@@ -282,6 +282,10 @@ typedef struct _PROCESSINFO
+     USERSTARTUPINFO usi;
+     DWORD dwLayout;
+     DWORD dwRegisteredClasses;
++#ifdef _M_AMD64
++    /* Serialized by the USER lock; never cleared after HWND allocation. */
++    UCHAR PhoenixDpiLock;
++#endif
+ 
+     /* ReactOS */
+     FAST_MUTEX PrivateFontListLock;
+diff --git a/win32ss/user/ntuser/window.c b/win32ss/user/ntuser/window.c
+index 58bf7c7c..2dcbb02c 100644
+--- a/win32ss/user/ntuser/window.c
++++ b/win32ss/user/ntuser/window.c
+@@ -8,6 +8,7 @@
+  */
+ 
+ #include <win32k.h>
++#include <phoenix_dpi.h>
+ #include <immdev.h>
+ #include <unaligned.h>
+ 
+@@ -1916,6 +1917,10 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
+ 
+    InitializeListHead(&pWnd->ThreadListEntry);
+    pWnd->head.pti->cWindows++;
++#ifdef _M_AMD64
++   if (!pWnd->head.pti->ppi->PhoenixDpiLock)
++       pWnd->head.pti->ppi->PhoenixDpiLock = PHX_DPI_WINDOW;
++#endif
+ 
+    if (Class->spicn && !Class->spicnSm)
+    {
+diff --git a/win32ss/user/user32/user32.spec b/win32ss/user/user32/user32.spec
+index d0c0c3d0..723c6a76 100644
+--- a/win32ss/user/user32/user32.spec
++++ b/win32ss/user/user32/user32.spec
+@@ -298,9 +298,9 @@
+ @ stdcall GetDlgItemTextW(long long ptr long)
+ @ stdcall GetDoubleClickTime() NtUserGetDoubleClickTime
+ @ stdcall -stub -version=0xA00+ GetDpiAwarenessContextForProcess(ptr)
+-@ stdcall -version=0x601+ GetDpiForMonitorInternal(ptr long ptr ptr)
+-@ stdcall -version=0xA00+ GetDpiForSystem()
+-@ stdcall -version=0xA00+ GetDpiForWindow(ptr)
++@ stdcall -arch=i386,arm,arm64 -version=0x601+ GetDpiForMonitorInternal(ptr long ptr ptr)
++@ stdcall -arch=i386,arm,arm64 -version=0xA00+ GetDpiForSystem()
++@ stdcall -arch=i386,arm,arm64 -version=0xA00+ GetDpiForWindow(ptr)
+ @ stdcall GetFocus()
+ @ stdcall GetForegroundWindow() NtUserGetForegroundWindow
+ @ stdcall GetGUIThreadInfo(long ptr) NtUserGetGUIThreadInfo
+@@ -365,7 +365,7 @@
+ @ stdcall -version=0x602+ GetPointerType(long ptr)
+ @ stdcall GetPriorityClipboardFormat(ptr long) NtUserGetPriorityClipboardFormat
+ @ stdcall GetProcessDefaultLayout(ptr)
+-@ stdcall -version=0xA00+ GetProcessDpiAwarenessInternal(long ptr)
++@ stdcall -arch=i386,arm,arm64 -version=0xA00+ GetProcessDpiAwarenessInternal(long ptr)
+ @ stdcall GetProcessWindowStation() NtUserGetProcessWindowStation
+ @ stdcall GetProgmanWindow ()
+ @ stdcall GetPropA(long str)
+@@ -692,8 +692,8 @@
+ @ stdcall SetParent(long long) NtUserSetParent
+ @ stdcall -version=0x600+ SetProcessDPIAware()
+ @ stdcall SetProcessDefaultLayout(long)
+-@ stdcall -version=0xA00+ SetProcessDpiAwarenessContext(long)
+-@ stdcall -version=0xA00+ SetProcessDpiAwarenessInternal(long)
++@ stdcall -arch=i386,arm,arm64 -version=0xA00+ SetProcessDpiAwarenessContext(long)
++@ stdcall -arch=i386,arm,arm64 -version=0xA00+ SetProcessDpiAwarenessInternal(long)
+ @ stdcall SetProcessWindowStation(long) NtUserSetProcessWindowStation
+ @ stdcall SetProgmanWindow (long)
+ @ stdcall SetPropA(long str long)
+@@ -825,3 +825,10 @@
+ @ varargs wsprintfW(ptr wstr)
+ @ stdcall wvsprintfA(ptr str ptr)
+ @ stdcall wvsprintfW(ptr wstr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ GetDpiForMonitorInternal(ptr long ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ GetDpiForSystem()
++@ stdcall -arch=x86_64 -version=0x600+ GetDpiForWindow(ptr)
++@ stdcall -arch=x86_64 -version=0x600+ GetProcessDpiAwarenessInternal(ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ SetProcessDpiAwarenessContext(ptr)
++@ stdcall -arch=x86_64 -version=0x600+ SetProcessDpiAwarenessInternal(long)
++@ stdcall -arch=x86_64 -version=0x600+ PhoenixGetMonitorLogicalDpiInternal(ptr)
+diff --git a/win32ss/user/user32_vista/CMakeLists.txt b/win32ss/user/user32_vista/CMakeLists.txt
+index 3ca127b2..80a2028c 100644
+--- a/win32ss/user/user32_vista/CMakeLists.txt
++++ b/win32ss/user/user32_vista/CMakeLists.txt
+@@ -37,7 +37,7 @@ add_library(user32_vista MODULE
+     ${CMAKE_CURRENT_BINARY_DIR}/user32_vista.def)
+ 
+ set_module_type(user32_vista win32dll UNICODE ENTRYPOINT 0)
+-add_importlibs(user32_vista user32 gdi32 ntdll)
++add_importlibs(user32_vista user32 gdi32 kernel32 ntdll)
+ target_link_libraries(user32_vista user32_vista_static win32ksys)
+ add_dependencies(user32_vista psdk)
+ add_cd_file(TARGET user32_vista DESTINATION reactos/system32 FOR all)
+diff --git a/win32ss/user/user32_vista/dpi.c b/win32ss/user/user32_vista/dpi.c
+index 5b5bd737..bdc5956e 100644
+--- a/win32ss/user/user32_vista/dpi.c
++++ b/win32ss/user/user32_vista/dpi.c
+@@ -18,6 +18,104 @@ NtUserGetDC(HWND hWnd);
+ #define NDEBUG
+ #include <debug.h>
+ 
++#ifdef _M_AMD64
++#include <winbase.h>
++#include <phoenix_dpi.h>
++#include <phoenix_dpi_user.h>
++
++DWORD_PTR APIENTRY NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
++
++UINT WINAPI GetDpiForSystem(VOID)
++{
++    return LOWORD(NtUserCallOneParam(0, PHX_DPI_QUERY_SYSTEM));
++}
++
++UINT WINAPI GetDpiForWindow(HWND hWnd)
++{
++    if (!IsWindow(hWnd))
++    {
++        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
++        return 0;
++    }
++    return GetDpiForSystem();
++}
++
++BOOL WINAPI IsProcessDPIAware(VOID)
++{
++    return NtUserCallOneParam(0, PHX_DPI_QUERY_PROCESS) == DPI_AWARENESS_SYSTEM_AWARE;
++}
++
++BOOL WINAPI SetProcessDpiAwarenessInternal(DPI_AWARENESS awareness)
++{
++    return (BOOL)NtUserCallOneParam((DWORD_PTR)awareness, PHX_DPI_DECLARE);
++}
++
++BOOL WINAPI SetProcessDPIAware(VOID)
++{
++    return SetProcessDpiAwarenessInternal(DPI_AWARENESS_SYSTEM_AWARE);
++}
++
++BOOL WINAPI SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT context)
++{
++    if (context == DPI_AWARENESS_CONTEXT_SYSTEM_AWARE)
++        return SetProcessDPIAware();
++    if (context == DPI_AWARENESS_CONTEXT_UNAWARE ||
++        context == DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE ||
++        context == DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 ||
++        context == DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED)
++        SetLastError(ERROR_NOT_SUPPORTED);
++    else
++        SetLastError(ERROR_INVALID_PARAMETER);
++    return FALSE;
++}
++
++BOOL WINAPI GetProcessDpiAwarenessInternal(HANDLE process, DPI_AWARENESS *awareness)
++{
++    DWORD_PTR value;
++    if (!PhoenixDpiWritable(awareness, sizeof(*awareness)))
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    value = NtUserCallOneParam((DWORD_PTR)process, PHX_DPI_QUERY_PROCESS);
++    if (!value) return FALSE;
++    *awareness = (DPI_AWARENESS)value;
++    return TRUE;
++}
++
++BOOL WINAPI GetDpiForMonitorInternal(HMONITOR monitor, UINT type, UINT *x, UINT *y)
++{
++    DWORD_PTR value;
++    if (!monitor)
++    {
++        SetLastError(ERROR_INVALID_MONITOR_HANDLE);
++        return FALSE;
++    }
++    if (type != 0)
++    {
++        SetLastError(type <= 2 ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (!PhoenixDpiWritable(x, sizeof(*x)) || !PhoenixDpiWritable(y, sizeof(*y)) ||
++        ((ULONG_PTR)x < (ULONG_PTR)y + sizeof(*y) &&
++         (ULONG_PTR)y < (ULONG_PTR)x + sizeof(*x)))
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    value = NtUserCallOneParam((DWORD_PTR)monitor, PHX_DPI_QUERY_SYSTEM);
++    if (!value) return FALSE;
++    *x = LOWORD(value);
++    *y = HIWORD(value);
++    return TRUE;
++}
++
++/* Private scalar export for shcore: actual monitor logical DPI. */
++UINT WINAPI PhoenixGetMonitorLogicalDpiInternal(HMONITOR monitor)
++{
++    return (UINT)NtUserCallOneParam((DWORD_PTR)monitor, PHX_DPI_QUERY_MONITOR);
++}
++#else
+ /*
+  * @stub
+  */
+@@ -120,6 +218,8 @@ GetDpiForMonitorInternal(
+     return FALSE;
+ }
+ 
++#endif
++
+ /*
+  * @stub
+  */
+-- 
+2.43.0
+
