@@ -36,3 +36,18 @@ The identical three Brave files were statically audited against the corrected AM
 The real, scoped runtime exception callbacks and corrected native startup exception handlers remove the final direct normal OS export blocker from the original three-image inventory. This is not full Windows WER, proof of API parity, a successful Brave launch, or a validated sandbox. Delay imports, transitive imports, API-set resolution, missing modules and dynamically resolved APIs remain.
 
 See [3M static audit](../tests/results/phase3m-brave-import-audit.txt), [3M phase notes](phase3m.md) and [agent handoff](HANDOFF.md).
+
+## Phase 3N checkpoint (2026-12-18)
+
+The same three native x64 images were re-audited with the optional --phoenix-apisets source include, which uses the actual three curated contracts implemented in the candidate's AMD64 loader. This checks each mapped System32 host's machine and export presence, not all forwarded-export chains, dynamic dependencies or API behavior.
+
+| Category | Phase 3M | Phase 3N |
+|---|---:|---:|
+| Distinct missing direct normal pairs in existing OS DLLs | 0 | 0 |
+| Missing normal + delay OS export references | 29 | 29 |
+| Missing-module import references | 30 | 30 |
+| Unresolved API-set import references | 30 | 12 |
+| Explicitly mapped API-set references | 0 | 18 |
+| Missing named exports in mapped hosts | not checked | 0 |
+
+The loader contracts and real wait/wake lifecycles were separately tested by synthetic AMD64 fixtures. HSTRING and basic COM apartments use actual existing combase implementations, not full WinRT activation. This is a 60% reduction in the previously unaudited API-set reference inventory, **not** 60% browser readiness. No Brave image executed. Remaining API-set references are realtime, handles, DPI and power; missing modules include Media Foundation, DirectComposition and D3D12. See [3N audit](../tests/results/phase3n-brave-import-audit.txt) and [phase report](phase3n.md).

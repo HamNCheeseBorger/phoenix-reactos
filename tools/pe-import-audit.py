@@ -4,6 +4,7 @@ No Windows executable is loaded or run. API-set resolution, forwarders,
 dynamic GetProcAddress, and behavior are deliberately not claimed."""
 import argparse
 import mmap
+import re
 from pathlib import Path
 import struct
 from collections import Counter
@@ -99,8 +100,22 @@ def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--graft-list',type=Path,required=True)
     ap.add_argument('--app-dir',type=Path,required=True)
+    ap.add_argument('--phoenix-apisets',type=Path,
+                    help='Optional exact curated AMD64 contract-to-host include from the source checkout')
     ap.add_argument('images',type=Path,nargs='+')
     args=ap.parse_args()
+    mappings={}
+    if args.phoenix_apisets:
+        for line in args.phoenix_apisets.read_text().splitlines():
+            if not line.startswith('PHX_APISET'):
+                continue
+            match=re.fullmatch(r'PHX_APISET\(L"([a-z0-9-]+)", L"([a-z0-9-]+\.dll)"\)',line)
+            if not match:
+                ap.error(f"Invalid mapping: {line}")
+            contract,host=match.groups()
+            if contract+'.dll' in mappings:
+                ap.error(f"Duplicate mapping: {contract}")
+            mappings[contract+'.dll']=host
     osmods={}
     for line in args.graft_list.read_text().splitlines():
         if '=' not in line:continue
@@ -122,7 +137,22 @@ def main():
             print(f"\nIMAGE {image.name} machine=0x{p.machine:04x}")
             count=Counter()
             for kind,dll,names in p.imports():
-                if dll.startswith(('api-ms-win-','ext-ms-win-')):
+                display=dll
+                if p.machine==0x8664 and dll in mappings:
+                    host=mappings[dll]
+                    display=f"{dll} -> {host}"
+                    path=osmods.get(host)
+                    if path is None or not path.is_file():
+                        state='APISET_HOST_MISSING';missing=names
+                    else:
+                        mach,ex=exports(path)
+                        if mach!=p.machine:
+                            state='APISET_HOST_ARCH_MISMATCH';missing=names
+                        else:
+                            state='APISET_MAPPED'
+                            missing=[n for n in names if n not in ex]
+                            count['APISET_MAPPED_MISSING_EXPORT']+=len(missing)
+                elif dll.startswith(('api-ms-win-','ext-ms-win-')):
                     state='APISET_UNRESOLVED';missing=names
                 elif dll in bundle or dll in osmods:
                     isbundle=dll in bundle
@@ -143,12 +173,12 @@ def main():
                 if state not in ('OS','BUNDLED','MODULE_NOT_BUILT','ARCH_MISMATCH'):
                     count[state]+=len(names)
                 if kind=='delay':count['DELAY_IMPORTS']+=len(names)
-                print(f"  {kind:6} {dll:40} {state:21} imports={len(names):4} unresolved={len(missing):4}")
+                print(f"  {kind:6} {display:40} {state:21} imports={len(names):4} unresolved={len(missing):4}")
                 for name in missing:print(f"    {name}")
             print('SUMMARY',dict(sorted(count.items())))
             totals.update(count)
         finally:p.close()
     print('\nTOTAL IMPORT REFERENCES (not unique APIs)',dict(sorted(totals.items())))
-    print('Export presence only: API sets, forwarded exports, dynamic imports and behavior require runtime validation.')
+    print('Export presence only: contract mappings, forwarded exports, dynamic imports and behavior require runtime validation.')
 
 if __name__=='__main__':main()

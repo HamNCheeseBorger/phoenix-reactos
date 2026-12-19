@@ -1,0 +1,9 @@
+kernel32 named exports: 1299 -> 1302 previous ordinal changes: 0
+ + WaitOnAddress ordinal index 1299
+ + WakeByAddressAll ordinal index 1301
+ + WakeByAddressSingle ordinal index 1300
+ntdll named exports: 1830 -> 1833 previous ordinal changes: 0
+ + RtlWaitOnAddress ordinal index 1830
+ + RtlWakeAddressAll ordinal index 1832
+ + RtlWakeAddressSingle ordinal index 1831
+ntdll_vista named exports: 81 -> 81 previous ordinal changes: 0

@@ -1,0 +1,66 @@
+PASS set poison current directory
+INFO host X:\reactos\system32\kernel32.dll
+PASS synch routes to trusted kernel32
+INFO host X:\reactos\System32\combase.dll
+PASS HSTRING routes to trusted combase
+PASS runtime and string contracts share host
+PASS poison contract and host not selected
+PASS case-insensitive suffixless alias
+PASS known contract module handle identity
+PASS unknown exact contract not guessed
+PASS all three wait exports
+PASS all four HSTRING exports
+PASS all four Ro exports
+PASS missing export remains missing
+FAIL mismatch immediate size 1
+FAIL mismatch immediate size 2
+FAIL mismatch immediate size 4
+FAIL mismatch immediate size 8
+FAIL equal zero timeout
+FAIL equal finite timeout
+FAIL finite timeout actually waited
+FAIL invalid size zero
+FAIL invalid size three
+FAIL invalid size sixteen
+FAIL invalid native-size high bits
+FAIL null address
+FAIL null comparison
+FAIL unreadable address
+FAIL unreadable comparison
+FAIL wake not credited to future wait
+FAIL successful mismatch preserves last error
+PASS all waiters started
+FAIL all waiters initially blocked
+FAIL single wake releases exactly one matching waiter
+FAIL single wake leaves other address blocked
+FAIL wake all releases remaining matching waiter
+FAIL wake all leaves other address blocked
+FAIL other address independently wakes
+FAIL slot cleanup after wakes
+PASS native exports
+PASS native timeout status
+PASS native mismatch success
+PASS creates copied embedded-NUL string
+PASS copy independent of original, exact length and terminator
+PASS delete copied string
+PASS empty string canonical NULL
+PASS null output rejected
+PASS null nonempty source rejected
+PASS reference string
+PASS reference uses caller storage
+PASS delete reference
+PASS nonterminated reference rejected
+PASS initialize STA
+PASS repeat STA increments apartment
+PASS incompatible apartment rejected
+PASS missing activation factory fails
+PASS missing runtime class fails
+PASS MTA after balanced STA teardown
+PASS static DLL import through three contracts
+FAIL static imports execute genuine APIs
+PASS forward fixture loads
+FAIL forward through synch contract
+PASS forward through HSTRING contract
+PASS second alias retains host reference
+SUMMARY pass=36 fail=26
+COMPLETE

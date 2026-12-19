@@ -1,0 +1,69 @@
+PASS set poison current directory
+INFO host X:\reactos\system32\kernel32.dll
+PASS synch routes to trusted kernel32
+INFO host X:\reactos\System32\combase.dll
+PASS HSTRING routes to trusted combase
+PASS runtime and string contracts share host
+PASS poison contract and host not selected
+PASS case-insensitive suffixless alias
+PASS known contract module handle identity
+PASS unknown exact contract not guessed
+PASS all three wait exports
+PASS all four HSTRING exports
+PASS all four Ro exports
+PASS missing export remains missing
+PASS Vista shim and native wait share the same exported implementation
+PASS Vista shim and native wakes share the same exported implementation
+PASS mismatch immediate size 1
+PASS mismatch immediate size 2
+PASS mismatch immediate size 4
+PASS mismatch immediate size 8
+PASS equal zero timeout
+PASS equal finite timeout
+PASS finite timeout actually waited
+PASS invalid size zero
+PASS invalid size three
+PASS invalid size sixteen
+PASS invalid native-size high bits
+PASS null address
+PASS null comparison
+PASS unreadable address
+PASS unreadable comparison
+PASS wake not credited to future wait
+PASS successful mismatch preserves last error
+PASS all waiters started
+PASS all waiters initially blocked
+PASS native single wake releases exactly one wrapper waiter
+PASS single wake leaves other address blocked
+PASS wake all releases remaining matching waiter
+PASS wake all leaves other address blocked
+PASS other address independently wakes
+PASS repeated timeout cleanup and wake on empty queue
+PASS slot cleanup after wakes
+PASS native exports
+PASS native timeout status
+PASS native mismatch success
+PASS creates copied embedded-NUL string
+PASS copy independent of original, exact length and terminator
+PASS delete copied string
+PASS empty string canonical NULL
+PASS null output rejected
+PASS null nonempty source rejected
+PASS reference string
+PASS reference uses caller storage
+PASS delete reference
+PASS nonterminated reference rejected
+PASS initialize STA
+PASS repeat STA increments apartment
+PASS incompatible apartment rejected
+PASS missing activation factory fails
+PASS missing runtime class fails
+PASS MTA after balanced STA teardown
+PASS static DLL import through three contracts
+PASS static imports execute genuine APIs
+PASS forward fixture loads
+PASS forward through synch contract
+PASS forward through HSTRING contract
+PASS second alias retains host reference
+SUMMARY pass=65 fail=0
+COMPLETE

@@ -1,0 +1,13 @@
+Phase 3N corrected ISO: 99c3e93922bd6837e6d0a87f4b8b1180305a4f164ede25ec51102ba4a1ec6b56
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-core-localization-l1-2-1 to X:\reactos\System32\kernel32.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-core-synch-l1-2-0.dll to X:\reactos\System32\kernel32.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-core-synch-l1-2-0 to X:\reactos\System32\kernel32.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-core-winrt-l1-1-0.dll to X:\reactos\System32\combase.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-core-winrt-string-l1-1-0.dll to X:\reactos\System32\combase.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-core-winrt-string-l1-1-0 to X:\reactos\System32\combase.dll
+Preliminary obsolete stub call (one representative line):
+WARNING:  RtlWaitOnAddress at /sdk/lib/rtl/waitaddress.c:26 is UNIMPLEMENTED!
+Corrected shim PE forwarders:
+	[  17] +base[  18] 16777 Forwarder RVA -- ntdll.RtlWaitOnAddress
+	[  18] +base[  19] 1679f Forwarder RVA -- ntdll.RtlWakeAddressAll
+	[  19] +base[  20] 167c9 Forwarder RVA -- ntdll.RtlWakeAddressSingle

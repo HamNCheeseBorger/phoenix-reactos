@@ -1,0 +1,418 @@
+From 9f704edaa10456a3de96f725c7661fe7e34828fa Mon Sep 17 00:00:00 2001
+From: Phoenix ReactOS Development <phoenix-reactos@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 18:06:55 -0600
+Subject: [PATCH] AMD64: resolve scoped modern API sets and implement
+ process-local address waits
+
+---
+ dll/ntdll/def/ntdll.spec            |   5 +
+ dll/ntdll/ldr/ldrapi.c              |   2 +
+ dll/ntdll/nt_0600/ntdll_vista.spec  |   9 +-
+ dll/ntdll/rtl/libsupp.c             |   5 +
+ dll/win32/kernel32/client/synch.c   |  37 +++++++
+ dll/win32/kernel32/kernel32.spec    |   5 +
+ sdk/lib/apisets/apisets.c           |  68 +++++++++----
+ sdk/lib/apisets/phoenix_apisets.inc |   5 +
+ sdk/lib/rtl/waitaddress.c           | 151 ++++++++++++++++++++++++++++
+ 9 files changed, 262 insertions(+), 25 deletions(-)
+ create mode 100644 sdk/lib/apisets/phoenix_apisets.inc
+
+diff --git a/dll/ntdll/def/ntdll.spec b/dll/ntdll/def/ntdll.spec
+index 26d8fe49..f16aa985 100644
+--- a/dll/ntdll/def/ntdll.spec
++++ b/dll/ntdll/def/ntdll.spec
+@@ -1967,3 +1967,8 @@
+ ; Phoenix private native mitigation policy transport.
+ @ stdcall -arch=x86_64 -version=0x600+ NtPhoenixProcessMitigation(ptr long ptr long long)
+ @ stdcall -arch=x86_64 -version=0x600+ ZwPhoenixProcessMitigation(ptr long ptr long long)
++
++; Phoenix AMD64 process-local address waits.
++@ stdcall -arch=x86_64 -version=0x600+ RtlWaitOnAddress(ptr ptr ptr ptr)
++@ stdcall -arch=x86_64 -version=0x600+ RtlWakeAddressSingle(ptr)
++@ stdcall -arch=x86_64 -version=0x600+ RtlWakeAddressAll(ptr)
+diff --git a/dll/ntdll/ldr/ldrapi.c b/dll/ntdll/ldr/ldrapi.c
+index d254d4ef..03d4256e 100644
+--- a/dll/ntdll/ldr/ldrapi.c
++++ b/dll/ntdll/ldr/ldrapi.c
+@@ -328,6 +328,8 @@ LdrLoadDll(
+     RtlInitEmptyUnicodeString(&DynamicString, NULL, 0);
+ 
+     Status = LdrpApplyFileNameRedirection(DllName, &LdrApiDefaultExtension, &StaticString, &DynamicString, &DllName, &RedirectedDll);
++    if (!NT_SUCCESS(Status))
++        return Status;
+ 
+     /* Lock the loader lock */
+     LdrLockLoaderLock(LDR_LOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, NULL, &Cookie);
+diff --git a/dll/ntdll/nt_0600/ntdll_vista.spec b/dll/ntdll/nt_0600/ntdll_vista.spec
+index cc91294a..87d73e92 100644
+--- a/dll/ntdll/nt_0600/ntdll_vista.spec
++++ b/dll/ntdll/nt_0600/ntdll_vista.spec
+@@ -17,9 +17,12 @@
+ @ stdcall RtlAcquireSRWLockExclusive(ptr)
+ @ stdcall RtlReleaseSRWLockExclusive(ptr)
+ @ stdcall RtlTryAcquireSRWLockExclusive(ptr)
+-@ stdcall RtlWaitOnAddress(ptr ptr long ptr)
+-@ stdcall RtlWakeAddressAll(ptr)
+-@ stdcall RtlWakeAddressSingle(ptr)
++@ stdcall -arch=!x86_64 RtlWaitOnAddress(ptr ptr long ptr)
++@ stdcall -arch=x86_64 RtlWaitOnAddress(ptr ptr ptr ptr) ntdll.RtlWaitOnAddress
++@ stdcall -arch=!x86_64 RtlWakeAddressAll(ptr)
++@ stdcall -arch=x86_64 RtlWakeAddressAll(ptr) ntdll.RtlWakeAddressAll
++@ stdcall -arch=!x86_64 RtlWakeAddressSingle(ptr)
++@ stdcall -arch=x86_64 RtlWakeAddressSingle(ptr) ntdll.RtlWakeAddressSingle
+ @ stdcall RtlRunOnceInitialize(ptr)
+ @ stdcall RtlRunOnceBeginInitialize(ptr long ptr)
+ @ stdcall RtlRunOnceComplete(ptr long ptr)
+diff --git a/dll/ntdll/rtl/libsupp.c b/dll/ntdll/rtl/libsupp.c
+index 2da51665..84d3c603 100644
+--- a/dll/ntdll/rtl/libsupp.c
++++ b/dll/ntdll/rtl/libsupp.c
+@@ -1089,7 +1089,9 @@ LdrpApplyFileNameRedirection(
+     NTSTATUS Status = STATUS_SUCCESS;
+ 
+     DWORD ApisetVersion = LdrpApisetVersion();
++#ifndef _M_AMD64
+     if (ApisetVersion)
++#endif
+     {
+         Status = ApiSetResolveToHost(ApisetVersion, OriginalName, RedirectedDll, &ApisetName);
+         if (!NT_SUCCESS(Status))
+@@ -1110,6 +1112,9 @@ LdrpApplyFileNameRedirection(
+ 
+         SIZE_T Needed = System32.Length + ApisetName.Length + NtSystemRoot.Length + sizeof(UNICODE_NULL);
+ 
++        if (Needed > MAXUSHORT)
++            return STATUS_NAME_TOO_LONG;
++
+         if (StaticString && StaticString->MaximumLength >= (USHORT)Needed)
+         {
+             StaticString->Length = 0;
+diff --git a/dll/win32/kernel32/client/synch.c b/dll/win32/kernel32/client/synch.c
+index 53a145b6..9afc0edd 100644
+--- a/dll/win32/kernel32/client/synch.c
++++ b/dll/win32/kernel32/client/synch.c
+@@ -925,3 +925,40 @@ UnregisterWaitEx(IN HANDLE WaitHandle,
+ }
+ 
+ /* EOF */
++
++#ifdef _M_AMD64
++NTSTATUS NTAPI RtlWaitOnAddress(const volatile VOID *, PVOID, SIZE_T, PLARGE_INTEGER);
++VOID NTAPI RtlWakeAddressAll(const volatile VOID *);
++VOID NTAPI RtlWakeAddressSingle(const volatile VOID *);
++
++/* Preserve last error on success; the native timeout status is nonnegative. */
++BOOL WINAPI
++WaitOnAddress(volatile VOID *Address, PVOID CompareAddress, SIZE_T AddressSize,
++              DWORD dwMilliseconds)
++{
++    LARGE_INTEGER Time;
++    NTSTATUS Status = RtlWaitOnAddress(Address, CompareAddress, AddressSize,
++                                      BaseFormatTimeOut(&Time, dwMilliseconds));
++    if (Status == STATUS_TIMEOUT)
++    {
++        SetLastError(ERROR_TIMEOUT);
++        return FALSE;
++    }
++    if (!NT_SUCCESS(Status))
++    {
++        BaseSetLastNTError(Status);
++        return FALSE;
++    }
++    return TRUE;
++}
++
++VOID WINAPI WakeByAddressSingle(PVOID Address)
++{
++    RtlWakeAddressSingle(Address);
++}
++
++VOID WINAPI WakeByAddressAll(PVOID Address)
++{
++    RtlWakeAddressAll(Address);
++}
++#endif
+diff --git a/dll/win32/kernel32/kernel32.spec b/dll/win32/kernel32/kernel32.spec
+index f127dc8b..f4a7a7df 100644
+--- a/dll/win32/kernel32/kernel32.spec
++++ b/dll/win32/kernel32/kernel32.spec
+@@ -1400,3 +1400,8 @@
+ @ stdcall -arch=x86_64 -version=0x600+ SetProcessMitigationPolicy(long ptr ptr)
+ @ stdcall -arch=x86_64 -version=0x600+ WerRegisterRuntimeExceptionModule(wstr ptr)
+ @ stdcall -arch=x86_64 -version=0x600+ WerUnregisterRuntimeExceptionModule(wstr ptr)
++
++; Phoenix AMD64 process-local address waits.
++@ stdcall -arch=x86_64 -version=0x600+ WaitOnAddress(ptr ptr ptr long)
++@ stdcall -arch=x86_64 -version=0x600+ WakeByAddressSingle(ptr)
++@ stdcall -arch=x86_64 -version=0x600+ WakeByAddressAll(ptr)
+diff --git a/sdk/lib/apisets/apisets.c b/sdk/lib/apisets/apisets.c
+index 245dbf53..5f1bcea8 100644
+--- a/sdk/lib/apisets/apisets.c
++++ b/sdk/lib/apisets/apisets.c
+@@ -10,12 +10,20 @@
+ #include "apisetsp.h"
+ 
+ 
+-const ULONGLONG API_ = (ULONGLONG)0x2D004900500041; /// L"API-"
+-const ULONGLONG EXT_ = (ULONGLONG)0x2D005400580045; /// L"EXT-";
+-
+-WORD PrefixSize = sizeof(L"api-") - sizeof(WCHAR);
+-WORD ExtensionSize = sizeof(L".dll") - sizeof(WCHAR);
++static const UNICODE_STRING ApiPrefix = RTL_CONSTANT_STRING(L"api-");
++static const UNICODE_STRING ExtPrefix = RTL_CONSTANT_STRING(L"ext-");
++static const UNICODE_STRING DllSuffix = RTL_CONSTANT_STRING(L".dll");
+ 
++#ifdef _M_AMD64
++static const struct
++{
++    UNICODE_STRING Name, Target;
++} PhoenixApisets[] = {
++#define PHX_APISET(Name, Host) {RTL_CONSTANT_STRING(Name), RTL_CONSTANT_STRING(Host)},
++#include "phoenix_apisets.inc"
++#undef PHX_APISET
++};
++#endif
+ 
+ // The official prototype according to the Windows kit 8.1 is:
+ //NTSTATUS
+@@ -36,27 +44,43 @@ ApiSetResolveToHost(
+     _Out_ PUNICODE_STRING Output
+ )
+ {
+-    if (ApiToResolve->Length < PrefixSize)
+-    {
+-        *Resolved = FALSE;
++    UNICODE_STRING Part, Tmp;
++#ifdef _M_AMD64
++    ULONG i;
++#endif
++
++    *Resolved = FALSE;
++    if (!ApiToResolve->Buffer || ApiToResolve->Length < ApiPrefix.Length ||
++        ApiToResolve->Length % sizeof(WCHAR))
+         return STATUS_SUCCESS;
+-    }
+ 
+-    // Grab the first four chars from the string, converting the first 3 to uppercase
+-    PWSTR ApiSetNameBuffer = ApiToResolve->Buffer;
+-    ULONGLONG ApiSetNameBufferPrefix = ((ULONGLONG *)ApiSetNameBuffer)[0] & 0xFFFFFFDFFFDFFFDF;
+-    // Check if it matches either 'api-' or 'ext-'
+-    if (!(ApiSetNameBufferPrefix == API_ || ApiSetNameBufferPrefix == EXT_))
+-    {
+-        *Resolved = FALSE;
++    Part = *ApiToResolve;
++    Part.Length = ApiPrefix.Length;
++    if (!RtlEqualUnicodeString(&Part, &ApiPrefix, TRUE) &&
++        !RtlEqualUnicodeString(&Part, &ExtPrefix, TRUE))
+         return STATUS_SUCCESS;
+-    }
+ 
+-    // If there is an extension, cut it off (we store apisets without extension)
+-    UNICODE_STRING Tmp = *ApiToResolve;
+-    const WCHAR *Extension = Tmp.Buffer + (Tmp.Length - ExtensionSize) / sizeof(WCHAR);
+-    if (!_wcsnicmp(Extension, L".dll", ExtensionSize / sizeof(WCHAR)))
+-        Tmp.Length -= ExtensionSize;
++    Tmp = *ApiToResolve;
++    Part.Buffer = Tmp.Buffer + (Tmp.Length - DllSuffix.Length) / sizeof(WCHAR);
++    Part.Length = DllSuffix.Length;
++    if (RtlEqualUnicodeString(&Part, &DllSuffix, TRUE))
++        Tmp.Length -= DllSuffix.Length;
++
++#ifdef _M_AMD64
++    /* Explicit aliases use native hosts, independent of the manifest version.
++     * Do not accept partial matches, paths, or speculative version aliases. */
++    for (i = 0; i < RTL_NUMBER_OF(PhoenixApisets); ++i)
++    {
++        if (RtlEqualUnicodeString(&Tmp, &PhoenixApisets[i].Name, TRUE))
++        {
++            *Output = PhoenixApisets[i].Target;
++            *Resolved = TRUE;
++            return STATUS_SUCCESS;
++        }
++    }
++#endif
++    if (!ApisetVersion)
++        return STATUS_SUCCESS;
+ 
+     // Binary search the apisets
+     // Ideally we should use bsearch here, but that drags in another dependency and we do not want that here.
+diff --git a/sdk/lib/apisets/phoenix_apisets.inc b/sdk/lib/apisets/phoenix_apisets.inc
+new file mode 100644
+index 00000000..b25335a6
+--- /dev/null
++++ b/sdk/lib/apisets/phoenix_apisets.inc
+@@ -0,0 +1,5 @@
++/* Phoenix AMD64 curated contracts. Shared with the offline import audit.
++ * Only exact, case-insensitive bare contract names; no version fallback. */
++PHX_APISET(L"api-ms-win-core-synch-l1-2-0", L"kernel32.dll")
++PHX_APISET(L"api-ms-win-core-winrt-string-l1-1-0", L"combase.dll")
++PHX_APISET(L"api-ms-win-core-winrt-l1-1-0", L"combase.dll")
+diff --git a/sdk/lib/rtl/waitaddress.c b/sdk/lib/rtl/waitaddress.c
+index 2d72e1ce..2431258d 100644
+--- a/sdk/lib/rtl/waitaddress.c
++++ b/sdk/lib/rtl/waitaddress.c
+@@ -6,6 +6,155 @@
+ #define NDEBUG
+ #include <debug.h>
+ 
++#ifdef _M_AMD64
++
++/* Native process-local wait queue. Slots remain valid even if a caller is
++ * terminated; forced thread termination is not a supported cleanup path.
++ * Register and signal under one SRW lock to avoid losing a registered wake.
++ * The fixed bound is intentional: no unbounded heap use in this API. */
++#define PHX_WAIT_SLOTS 256
++typedef struct
++{
++    LIST_ENTRY Link;
++    const volatile VOID *Address;
++    HANDLE Event;
++    BOOLEAN Used, Woken;
++} PHX_WAIT_ENTRY;
++
++static RTL_SRWLOCK PhxWaitLock = RTL_SRWLOCK_INIT;
++static LIST_ENTRY PhxWaitList = { &PhxWaitList, &PhxWaitList };
++static PHX_WAIT_ENTRY PhxWaitEntries[PHX_WAIT_SLOTS];
++
++NTSTATUS NTAPI
++RtlWaitOnAddress(const volatile VOID *Address, PVOID CompareAddress,
++                 SIZE_T AddressSize, PLARGE_INTEGER Timeout)
++{
++    volatile NTSTATUS Status = STATUS_SUCCESS;
++    volatile BOOLEAN Equal = TRUE;
++    LARGE_INTEGER CapturedTimeout;
++    PLARGE_INTEGER WaitTimeout = NULL;
++    PHX_WAIT_ENTRY *Entry = NULL;
++    HANDLE Event;
++    ULONG i;
++
++    if (!Address || !CompareAddress ||
++        (AddressSize != 1 && AddressSize != 2 &&
++         AddressSize != 4 && AddressSize != 8))
++        return STATUS_INVALID_PARAMETER;
++
++    /* Faults are reported as NTSTATUS, not allowed to strand the queue lock. */
++    _SEH2_TRY
++    {
++        if (Timeout)
++        {
++            CapturedTimeout = *Timeout;
++            WaitTimeout = &CapturedTimeout;
++        }
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        Status = _SEH2_GetExceptionCode();
++    }
++    _SEH2_END;
++    if (!NT_SUCCESS(Status))
++        return Status;
++
++    RtlAcquireSRWLockExclusive(&PhxWaitLock);
++    _SEH2_TRY
++    {
++        for (i = 0; i < AddressSize; ++i)
++            if (((const volatile BYTE *)Address)[i] !=
++                ((const volatile BYTE *)CompareAddress)[i])
++                Equal = FALSE;
++    }
++    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++    {
++        Status = _SEH2_GetExceptionCode();
++    }
++    _SEH2_END;
++
++    if (!NT_SUCCESS(Status) || !Equal)
++        goto Unlock;
++    if (WaitTimeout && !CapturedTimeout.QuadPart)
++    {
++        Status = STATUS_TIMEOUT;
++        goto Unlock;
++    }
++
++    for (i = 0; i < PHX_WAIT_SLOTS; ++i)
++        if (!PhxWaitEntries[i].Used)
++        {
++            Entry = &PhxWaitEntries[i];
++            break;
++        }
++    if (!Entry)
++    {
++        Status = STATUS_INSUFFICIENT_RESOURCES;
++        goto Unlock;
++    }
++
++    Status = NtCreateEvent(&Event, EVENT_MODIFY_STATE | SYNCHRONIZE, NULL,
++                           SynchronizationEvent, FALSE);
++    if (!NT_SUCCESS(Status))
++        goto Unlock;
++
++    Entry->Address = Address;
++    Entry->Event = Event;
++    Entry->Used = TRUE;
++    Entry->Woken = FALSE;
++    InsertTailList(&PhxWaitList, &Entry->Link);
++    RtlReleaseSRWLockExclusive(&PhxWaitLock);
++
++    Status = NtWaitForSingleObject(Event, FALSE, WaitTimeout);
++
++    RtlAcquireSRWLockExclusive(&PhxWaitLock);
++    /* A competing wake which removed the slot before cleanup wins. */
++    if (Entry->Woken)
++        Status = STATUS_SUCCESS;
++    else
++        RemoveEntryList(&Entry->Link);
++    NtClose(Event);
++    Entry->Used = FALSE;
++
++Unlock:
++    RtlReleaseSRWLockExclusive(&PhxWaitLock);
++    return Status;
++}
++
++static VOID
++PhxWakeAddress(const volatile VOID *Address, BOOLEAN All)
++{
++    PLIST_ENTRY Link, Next;
++    PHX_WAIT_ENTRY *Entry;
++
++    RtlAcquireSRWLockExclusive(&PhxWaitLock);
++    for (Link = PhxWaitList.Flink; Link != &PhxWaitList; Link = Next)
++    {
++        Next = Link->Flink;
++        Entry = CONTAINING_RECORD(Link, PHX_WAIT_ENTRY, Link);
++        if (Entry->Address == Address && NT_SUCCESS(NtSetEvent(Entry->Event, NULL)))
++        {
++            Entry->Woken = TRUE;
++            RemoveEntryList(Link);
++            if (!All)
++                break;
++        }
++    }
++    RtlReleaseSRWLockExclusive(&PhxWaitLock);
++}
++
++VOID NTAPI RtlWakeAddressAll(const volatile VOID *Address)
++{
++    PhxWakeAddress(Address, TRUE);
++}
++
++VOID NTAPI RtlWakeAddressSingle(const volatile VOID *Address)
++{
++    PhxWakeAddress(Address, FALSE);
++}
++
++#else
++
+ /* GLOBALS ******************************************************************/
+ 
+ /*
+@@ -44,3 +193,5 @@ RtlWakeAddressSingle(
+ }
+ 
+ /* EOF */
++
++#endif /* _M_AMD64 */
+-- 
+2.43.0
+
