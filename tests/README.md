@@ -22,7 +22,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 
 ## Phase 3 native AMD64 behavior tests
 
-| Source | Guest report | Expected checks at the 3O checkpoint |
+| Source | Guest report | Expected checks at the 3P checkpoint |
 |---|---|---:|
 | [phase3a-regression.c](phase3a-regression.c) | PHX3A.TXT | 24 |
 | [phase3b-regression.c](phase3b-regression.c) | PHX3B.TXT | 26 |
@@ -39,6 +39,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 | [phase3m-regression.c](phase3m-regression.c) | PHX3M.TXT | 42 |
 | [phase3n-regression.c](phase3n-regression.c) | PHX3N.TXT | 65 |
 | [phase3o-regression.c](phase3o-regression.c) | PHX3O.TXT | 71 |
+| [phase3p-regression.c](phase3p-regression.c) | PHX3P.TXT | 96 |
 
 The later suites are separate native PE32+ programs. Compile older suites using the project-local `x86_64-w64-mingw32-gcc -O2 -Wall -static` convention and put them on a freshly created FAT12 test floppy. For example, from the harness root:
 
@@ -160,3 +161,13 @@ cmd /k a:\phx3o.exe a:\phx3o.txt
 ~~~
 
 Wait for the prompt, stop the guest and extract PHX3O.TXT. [71 new](results/phase3o-regression.txt), [652 earlier](results/phase3o-earlier-regression.txt), [NX](results/phase3o-nx-rerun.txt), [initial build failure and correction](results/phase3o-build-evidence.txt), [export/syscall evidence](results/phase3o-export-evidence.txt), [loader evidence](results/phase3o-loader-evidence.txt), [phase notes](../docs/phase3o.md). Native time, invalid buffer checks, object identity/refcounts, concurrency, static/dynamic/forwarding imports and poison bypass are tested. No suspend or SMP capability inferred.
+
+## Phase 3P: real legacy-profile scheme reads
+
+Run bash tests/fixtures/phase3p/build.sh. Explicitly build powrprof and ntdll before staging an independent LiveCD with tests/build-api-live.sh. Boot a disposable offline diskless guest with the generated floppy. This fixture creates and edits ephemeral registry profiles and reselects the active stored ID, then restores it; **never run it in a persistent guest or host**. Run:
+
+~~~text
+cmd /k a:\phx3p.exe a:\phx3p.txt
+~~~
+
+Wait for the prompt, stop the guest and extract PHX3P.TXT. [96 new](results/phase3p-regression.txt), [723 earlier](results/phase3p-earlier-regression.txt), [NX](results/phase3p-nx-rerun.txt), [initial failed guest](results/phase3p-preliminary-regression.txt), [build](results/phase3p-build-evidence.txt), [exports](results/phase3p-export-evidence.txt), [loader](results/phase3p-loader-evidence.txt), [phase report](../docs/phase3p.md). No actual device power state or Windows canonical scheme identity is established.

@@ -1,0 +1,9 @@
+Initial build success; initial fixture compiler CHECK macro name-shadow warning corrected before guest execution.
+Initial guest failed on inaccessible output; no complete initial report recovered.
+Second guest entered the kernel debugger on protected page with native VM copy, also no complete report.
+Corrected to committed-page/protection span preflight and user-space copy; caller must keep buffers mapped and stable.
+Final powrprof and ntdll build succeeded.
+[4/5] Building C object dll/win32/powrprof/CMakeFiles/powrprof.dir/phoenix_power.c.obj
+[5/5] Linking C shared module dll/win32/powrprof/powrprof.dll
+99b750c1a03f5c8e2e01c920bdf3df1ca379313ada4260eb36493877f750a97d  lab/api-live-9T2qBdCW/phoenix-api-live.iso
+Live test ISO: lab/api-live-9T2qBdCW/phoenix-api-live.iso

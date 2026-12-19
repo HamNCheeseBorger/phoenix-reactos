@@ -1,0 +1,99 @@
+PASS native AMD64 process
+PASS set current directory to synthetic shadow
+PASS exact alias resolves to real powrprof
+PASS curated alias bypasses poison
+PASS unmapped adjacent contract not guessed
+PASS all eight power functions resolve
+PASS active rejects null output
+PASS reserved root rejected
+PASS open native current-user profile
+PASS actual default active ID exists in native profile
+PASS modern active query reads actual native default
+PASS second active GUID allocation distinct but equal
+PASS actual active native policy key exists
+PASS native active policy correct binary layout
+INFO default active video AC=1200 DC=300 disk AC=0 DC=600
+PASS default AC display timeout equals actual registry
+PASS default DC display timeout equals actual registry
+PASS default AC disk timeout equals actual registry
+PASS default DC disk timeout equals actual registry
+PASS active GUID owned by caller LocalFree
+PASS save original active registry data
+PASS create isolated policy A (never overwrite existing)
+PASS create isolated policy B (never overwrite existing)
+PASS write native policy A with different AC and DC values
+PASS write independent native policy B
+PASS select policy A in native registry
+PASS active scheme A discovered without default hardcoding
+PASS stable independent allocation
+PASS A video AC
+PASS A video DC
+PASS A disk AC
+PASS A disk DC
+PASS A sleep AC
+PASS A sleep DC
+PASS AC index uses actual policy
+PASS DC index uses actual policy
+PASS null index output rejected
+PASS size query returns required DWORD and type
+PASS small buffer reports required size and preserves bytes
+PASS oversized buffer writes only four bytes
+PASS type-only query
+PASS non-null buffer with null size rejected
+PASS foreign Windows GUID not relabeled
+PASS wrong subgroup-setting pair rejected
+PASS null scheme rejected
+PASS null subgroup rejected
+PASS null setting rejected
+PASS reserved root rejected for read
+PASS allocate inaccessible caller page
+PASS inaccessible active output returns error
+PASS inaccessible input GUID returns error
+PASS inaccessible size returns error
+PASS inaccessible data output returns error
+PASS allocate read-only caller page
+PASS read-only active output returns error
+PASS read-only value output returns error
+PASS checked copy never changes page protection
+PASS allocate two pages for cross-boundary validation
+PASS cross-page inaccessible output rejected without writing first page
+PASS switch native active ID B with legacy non-NUL string
+PASS new active scheme B has different identity
+PASS B AC/DC reflect independent values
+PASS inactive A remains addressable
+PASS edit selected native policy without API caching
+PASS new AC/DC values observed immediately
+PASS set non-sleep idle action
+PASS hibernate delay not falsely reported as sleep
+PASS disable legacy sleep timeout
+PASS zero idle timeout is real zero
+PASS malformed short policy blob set
+PASS short policy blob rejected
+PASS invalid active policy gives no allocated GUID
+PASS wrong registry type set
+PASS wrong type rejected
+PASS unknown revision fixture set
+PASS unknown policy revision rejected
+PASS restore valid B policy
+PASS unimplemented write AC explicitly fails
+PASS unimplemented write DC explicitly fails
+PASS unimplemented modern selector explicitly fails
+PASS failed writes did not change native value
+PASS failed scheme selector did not change active
+PASS set malformed active numeric string
+PASS malformed active does not silently select 0
+PASS set overflow active ID
+PASS overflow active ID rejected
+PASS set missing active scheme
+PASS missing active scheme not fabricated
+PASS missing inactive scheme rejected
+PASS restore native active policy A for fixture imports
+PASS static contract fixture loads
+PASS static contract reads real selected policy
+PASS forwarder fixture loads
+PASS forwarder resolves real powrprof query
+PASS restore original active profile value
+PASS delete disposable scheme A
+PASS delete disposable scheme B
+SUMMARY pass=96 fail=0
+COMPLETE

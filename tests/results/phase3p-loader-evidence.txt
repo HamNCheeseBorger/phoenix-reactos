@@ -1,0 +1,4 @@
+Focused loader evidence from final offline guest:
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-power-setting-l1-1-0.dll to X:\reactos\System32\powrprof.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected API-MS-WIN-POWER-SETTING-L1-1-0.DLL to X:\reactos\System32\powrprof.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-power-setting-l1-1-0 to X:\reactos\System32\powrprof.dll

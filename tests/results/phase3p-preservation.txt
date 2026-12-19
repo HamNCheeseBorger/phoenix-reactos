@@ -1,0 +1,9 @@
+Phase 3P preserved baseline and recovery media (read-only checks)
+build-amd64/bootcd.iso: OK
+Snapshot list:
+ID        TAG               VM SIZE                DATE     VM CLOCK     ICOUNT
+1         phase1-installed  224 MiB 2026-12-15 20:32:06 00:17:21.905           
+No errors were found on the image.
+14181/262144 = 5.41% allocated, 0.16% fragmented, 0.00% compressed clusters
+Image end offset: 930742272
+Phase 3P candidates still running (expected none):

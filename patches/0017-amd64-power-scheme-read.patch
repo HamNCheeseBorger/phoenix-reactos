@@ -1,0 +1,362 @@
+From 799a85504fed89b144a9d90f29f5f2fb39b03925 Mon Sep 17 00:00:00 2001
+From: Phoenix ReactOS Development <phoenix-reactos@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 11:12:39 -0600
+Subject: [PATCH] AMD64: read modern power scheme settings from native legacy
+ profiles
+
+---
+ dll/win32/powrprof/CMakeLists.txt   |   1 +
+ dll/win32/powrprof/phoenix_power.c  | 243 ++++++++++++++++++++++++++++
+ dll/win32/powrprof/powrprof.c       |  47 +-----
+ sdk/lib/apisets/phoenix_apisets.inc |   1 +
+ 4 files changed, 246 insertions(+), 46 deletions(-)
+ create mode 100644 dll/win32/powrprof/phoenix_power.c
+
+diff --git a/dll/win32/powrprof/CMakeLists.txt b/dll/win32/powrprof/CMakeLists.txt
+index 02f2a750..ea16c4e1 100644
+--- a/dll/win32/powrprof/CMakeLists.txt
++++ b/dll/win32/powrprof/CMakeLists.txt
+@@ -3,6 +3,7 @@ spec2def(powrprof.dll powrprof.spec ADD_IMPORTLIB)
+ 
+ add_library(powrprof MODULE
+     powrprof.c
++    phoenix_power.c
+     powrprof.rc
+     ${CMAKE_CURRENT_BINARY_DIR}/powrprof.def)
+ 
+diff --git a/dll/win32/powrprof/phoenix_power.c b/dll/win32/powrprof/phoenix_power.c
+new file mode 100644
+index 00000000..60ec732f
+--- /dev/null
++++ b/dll/win32/powrprof/phoenix_power.c
+@@ -0,0 +1,243 @@
++/*
++ * PROJECT: Phoenix ReactOS
++ * LICENSE: LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
++ * PURPOSE: Read modern GUID-addressed settings from the native legacy profile.
++ */
++#define WIN32_NO_STATUS
++#include <windef.h>
++#include <winbase.h>
++#include <winreg.h>
++#include <powrprof.h>
++#include <string.h>
++
++/* Private, stable namespace for legacy numeric scheme IDs. It is deliberately
++ * not a Windows Balanced/High Performance/Power Saver GUID. As in the legacy
++ * API, IDs are interpreted in the current user's profile, not machine-wide. */
++static const GUID SchemeNamespace =
++    {0, 0x7c51, 0x4bea, {0xb1, 0x9d, 0x50, 0x48, 0x58, 0x50, 0x57, 0x52}};
++static const GUID VideoGroup =
++    {0x7516b95f, 0xf776, 0x4464, {0x8c,0x53,0x06,0x16,0x7f,0x40,0xcc,0x99}};
++static const GUID VideoIdle =
++    {0x3c0bc021, 0xc8a8, 0x4e07, {0xa9,0x73,0x6b,0x14,0xcb,0xcb,0x2b,0x7e}};
++static const GUID DiskGroup =
++    {0x0012ee47, 0x9041, 0x4b5d, {0x9b,0x77,0x53,0x5f,0xba,0x8b,0x14,0x42}};
++static const GUID DiskIdle =
++    {0x6738e2c4, 0xe8a5, 0x4a42, {0xb1,0x6a,0xe0,0x40,0xe7,0x69,0x75,0x6e}};
++static const GUID SleepGroup =
++    {0x238c9fa8, 0x0aad, 0x41ed, {0x83,0xf4,0x97,0xbe,0x24,0x2c,0x8f,0x20}};
++static const GUID SleepIdle =
++    {0x29f6c1db, 0x86da, 0x48c5, {0x9f,0xdb,0xf2,0xb6,0x7b,0x1f,0x44,0xda}};
++
++/* This NT5-derived AMD64 build has incomplete user-mode unwinding and
++ * faults in the existing native VM copy on inaccessible pages. Check every
++ * page in the small caller span before copying in user space. Never alter
++ * protections or access another process. This is a preflight, not a lock:
++ * callers must keep buffers mapped and stable for the duration of the call. */
++static BOOL Accessible(const void *Pointer, SIZE_T Size, BOOL Write)
++{
++    ULONG_PTR Address = (ULONG_PTR)Pointer, End, Base, Next;
++    MEMORY_BASIC_INFORMATION Info;
++    DWORD Protect;
++    if (!Address || !Size || Size > ~(ULONG_PTR)0 - Address) return FALSE;
++    End = Address + Size;
++    while (Address < End)
++    {
++        if (VirtualQuery((LPCVOID)Address, &Info, sizeof(Info)) != sizeof(Info) ||
++            Info.State != MEM_COMMIT || (Info.Protect & PAGE_GUARD))
++            return FALSE;
++        Protect = Info.Protect & 0xff;
++        switch (Protect)
++        {
++            case PAGE_READWRITE: case PAGE_WRITECOPY:
++            case PAGE_EXECUTE_READWRITE: case PAGE_EXECUTE_WRITECOPY:
++                break;
++            case PAGE_READONLY: case PAGE_EXECUTE_READ:
++                if (Write) return FALSE;
++                break;
++            default: return FALSE;
++        }
++        Base = (ULONG_PTR)Info.BaseAddress;
++        if (Base > Address || Info.RegionSize > ~(ULONG_PTR)0 - Base) return FALSE;
++        Next = Base + Info.RegionSize;
++        if (Next <= Address) return FALSE;
++        Address = Next;
++    }
++    return TRUE;
++}
++static BOOL Capture(void *Local, const void *Caller, SIZE_T Size)
++{
++    if (!Accessible(Caller, Size, FALSE)) return FALSE;
++    memcpy(Local, Caller, Size);
++    return TRUE;
++}
++static BOOL Publish(void *Caller, const void *Local, SIZE_T Size)
++{
++    if (!Accessible(Caller, Size, TRUE)) return FALSE;
++    memcpy(Caller, Local, Size);
++    return TRUE;
++}
++
++static BOOL SameGuid(const GUID *a, const GUID *b)
++{
++    return !memcmp(a, b, sizeof(GUID));
++}
++
++/* The legacy writer may omit the terminating NUL. Accept either exact decimal
++ * text or one terminal NUL, but reject malformed, negative, overflowing and
++ * noncanonical values instead of silently interpreting them as scheme zero. */
++static DWORD ReadActiveId(HKEY Root, DWORD *Id)
++{
++    WCHAR Text[11];
++    DWORD Size = sizeof(Text), Type, Count, i, Value = 0, Error;
++    Error = RegQueryValueExW(Root, L"CurrentPowerPolicy", NULL, &Type,
++                             (BYTE *)Text, &Size);
++    if (Error != ERROR_SUCCESS)
++        return Error == ERROR_MORE_DATA ? ERROR_INVALID_DATA : Error;
++    if (Type != REG_SZ || !Size || Size % sizeof(WCHAR))
++        return ERROR_INVALID_DATA;
++    Count = Size / sizeof(WCHAR);
++    if (!Text[Count - 1]) --Count;
++    if (!Count || Count > 10 || (Count > 1 && Text[0] == L'0'))
++        return ERROR_INVALID_DATA;
++    for (i = 0; i < Count; ++i)
++    {
++        if (Text[i] < L'0' || Text[i] > L'9' ||
++            Value > (0x7fffffffUL - (Text[i] - L'0')) / 10)
++            return ERROR_INVALID_DATA;
++        Value = Value * 10 + Text[i] - L'0';
++    }
++    *Id = Value;
++    return ERROR_SUCCESS;
++}
++
++static DWORD OpenProfile(HKEY *Profile)
++{
++    HKEY User;
++    DWORD Error;
++    /* Resolve the actual caller's HKCU rather than caching a profile handle. */
++    Error = RegOpenCurrentUser(KEY_READ, &User);
++    if (Error != ERROR_SUCCESS) return Error;
++    Error = RegOpenKeyExW(User, L"Control Panel\\PowerCfg", 0, KEY_READ, Profile);
++    RegCloseKey(User);
++    return Error;
++}
++
++static DWORD ReadPolicy(HKEY Root, DWORD Id, USER_POWER_POLICY *Policy)
++{
++    WCHAR Path[32] = L"PowerPolicies\\";
++    WCHAR Digits[10];
++    DWORD i = 0, Pos = 14, Size = sizeof(*Policy), Type, Error;
++    HKEY Key;
++    do { Digits[i++] = L'0' + Id % 10; Id /= 10; } while (Id);
++    while (i) Path[Pos++] = Digits[--i];
++    Path[Pos] = 0;
++    Error = RegOpenKeyExW(Root, Path, 0, KEY_QUERY_VALUE, &Key);
++    if (Error != ERROR_SUCCESS) return Error;
++    Error = RegQueryValueExW(Key, L"Policies", NULL, &Type, (BYTE *)Policy, &Size);
++    RegCloseKey(Key);
++    if (Error == ERROR_MORE_DATA) return ERROR_INVALID_DATA;
++    if (Error != ERROR_SUCCESS) return Error;
++    if (Type != REG_BINARY || Size != sizeof(*Policy) || Policy->Revision != 1)
++        return ERROR_INVALID_DATA;
++    return ERROR_SUCCESS;
++}
++
++DWORD WINAPI PowerGetActiveScheme(HKEY RootPowerKey, GUID **Output)
++{
++    HKEY Root;
++    DWORD Id, Error;
++    USER_POWER_POLICY Policy;
++    GUID *Result = NULL;
++    if (RootPowerKey || !Output) return ERROR_INVALID_PARAMETER;
++    if (!Publish(Output, &Result, sizeof(Result))) return ERROR_NOACCESS;
++    Error = OpenProfile(&Root);
++    if (Error != ERROR_SUCCESS) return Error;
++    Error = ReadActiveId(Root, &Id);
++    if (Error == ERROR_SUCCESS) Error = ReadPolicy(Root, Id, &Policy);
++    RegCloseKey(Root);
++    if (Error != ERROR_SUCCESS) return Error;
++    Result = LocalAlloc(LMEM_FIXED, sizeof(*Result));
++    if (!Result) return ERROR_NOT_ENOUGH_MEMORY;
++    *Result = SchemeNamespace;
++    Result->Data1 = Id;
++    if (!Publish(Output, &Result, sizeof(Result))) Error = ERROR_NOACCESS;
++    if (Error != ERROR_SUCCESS) LocalFree(Result);
++    return Error;
++}
++
++static DWORD ReadValue(BOOL Ac, HKEY RootPowerKey, const GUID *Scheme,
++                       const GUID *Subgroup, const GUID *Setting, PULONG Type,
++                       PUCHAR Buffer, DWORD *BufferSize)
++{
++    HKEY Root;
++    GUID SchemeCopy, GroupCopy, SettingCopy, NamespaceCopy;
++    DWORD Id, Error, Size = 0, Value, Required = sizeof(Value), ValueType = REG_DWORD;
++    USER_POWER_POLICY Policy;
++    enum { Video, Disk, Sleep } Kind;
++    if (RootPowerKey || !Scheme || !Subgroup || !Setting || (Buffer && !BufferSize))
++        return ERROR_INVALID_PARAMETER;
++    if (!Capture(&SchemeCopy, Scheme, sizeof(SchemeCopy)) ||
++        !Capture(&GroupCopy, Subgroup, sizeof(GroupCopy)) ||
++        !Capture(&SettingCopy, Setting, sizeof(SettingCopy)) ||
++        (Buffer && !Capture(&Size, BufferSize, sizeof(Size))))
++        return ERROR_NOACCESS;
++    NamespaceCopy = SchemeNamespace;
++    Id = SchemeCopy.Data1;
++    NamespaceCopy.Data1 = Id;
++    if (Id > 0x7fffffffUL || !SameGuid(&SchemeCopy, &NamespaceCopy))
++        return ERROR_FILE_NOT_FOUND;
++    if (SameGuid(&GroupCopy, &VideoGroup) && SameGuid(&SettingCopy, &VideoIdle)) Kind = Video;
++    else if (SameGuid(&GroupCopy, &DiskGroup) && SameGuid(&SettingCopy, &DiskIdle)) Kind = Disk;
++    else if (SameGuid(&GroupCopy, &SleepGroup) && SameGuid(&SettingCopy, &SleepIdle)) Kind = Sleep;
++    else return ERROR_FILE_NOT_FOUND;
++
++    Error = OpenProfile(&Root);
++    if (Error != ERROR_SUCCESS) return Error;
++    Error = ReadPolicy(Root, Id, &Policy);
++    RegCloseKey(Root);
++    if (Error != ERROR_SUCCESS) return Error;
++
++    switch (Kind)
++    {
++        case Video: Value = Ac ? Policy.VideoTimeoutAc : Policy.VideoTimeoutDc; break;
++        case Disk: Value = Ac ? Policy.SpindownTimeoutAc : Policy.SpindownTimeoutDc; break;
++        default:
++            Value = Ac ? Policy.IdleTimeoutAc : Policy.IdleTimeoutDc;
++            /* A legacy timeout can trigger actions other than sleep. Do not
++             * misrepresent a hibernate/shutdown timeout as standby. */
++            if (Value && (Ac ? Policy.IdleAc.Action : Policy.IdleDc.Action) != PowerActionSleep)
++                return ERROR_NOT_SUPPORTED;
++            break;
++    }
++    Error = Buffer && Size < sizeof(Value) ? ERROR_MORE_DATA : ERROR_SUCCESS;
++    if ((Type && !Publish(Type, &ValueType, sizeof(ValueType))) ||
++        (BufferSize && !Publish(BufferSize, &Required, sizeof(Required))) ||
++        (Buffer && Error == ERROR_SUCCESS && !Publish(Buffer, &Value, sizeof(Value))))
++        return ERROR_NOACCESS;
++    return Error;
++}
++
++DWORD WINAPI PowerReadACValue(HKEY Root, const GUID *Scheme, const GUID *Group,
++                              const GUID *Setting, PULONG Type, PUCHAR Buffer, DWORD *Size)
++{
++    return ReadValue(TRUE, Root, Scheme, Group, Setting, Type, Buffer, Size);
++}
++DWORD WINAPI PowerReadDCValue(HKEY Root, const GUID *Scheme, const GUID *Group,
++                              const GUID *Setting, PULONG Type, PUCHAR Buffer, DWORD *Size)
++{
++    return ReadValue(FALSE, Root, Scheme, Group, Setting, Type, Buffer, Size);
++}
++DWORD WINAPI PowerReadACValueIndex(HKEY Root, const GUID *Scheme, const GUID *Group,
++                                   const GUID *Setting, LPDWORD Value)
++{
++    DWORD Size = sizeof(*Value);
++    if (!Value) return ERROR_INVALID_PARAMETER;
++    return PowerReadACValue(Root, Scheme, Group, Setting, NULL, (PUCHAR)Value, &Size);
++}
++DWORD WINAPI PowerReadDCValueIndex(HKEY Root, const GUID *Scheme, const GUID *Group,
++                                   const GUID *Setting, LPDWORD Value)
++{
++    DWORD Size = sizeof(*Value);
++    if (!Value) return ERROR_INVALID_PARAMETER;
++    return PowerReadDCValue(Root, Scheme, Group, Setting, NULL, (PUCHAR)Value, &Size);
++}
+diff --git a/dll/win32/powrprof/powrprof.c b/dll/win32/powrprof/powrprof.c
+index addbb28d..20959408 100644
+--- a/dll/win32/powrprof/powrprof.c
++++ b/dll/win32/powrprof/powrprof.c
+@@ -730,23 +730,9 @@ IsPwrSuspendAllowed(VOID)
+     return IS_PWR_SUSPEND_ALLOWED(&PowerCaps);
+ }
+ 
+-DWORD WINAPI
+-PowerGetActiveScheme(HKEY UserRootPowerKey, GUID **polguid)
+-{
+-   FIXME("(%p,%p) stub!\n", UserRootPowerKey, polguid);
+-   return ERROR_CALL_NOT_IMPLEMENTED;
+-}
+-
+ DWORD WINAPI PowerSetActiveScheme(HKEY UserRootPowerKey, GUID *polguid)
+ {
+    FIXME("(%p,%s) stub!\n", UserRootPowerKey, wine_dbgstr_guid(polguid));
+-   return ERROR_SUCCESS;
+-}
+-
+-DWORD WINAPI
+-PowerReadDCValue(HKEY RootPowerKey, const GUID *Scheme, const GUID *SubGroup, const GUID *PowerSettings, PULONG Type, PUCHAR Buffer, DWORD *BufferSize)
+-{
+-   FIXME("(%p,%s,%s,%s,%p,%p,%p) stub!\n", RootPowerKey, debugstr_guid(Scheme), debugstr_guid(SubGroup), debugstr_guid(PowerSettings), Type, Buffer, BufferSize);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+ }
+ 
+@@ -807,7 +793,7 @@ DWORD WINAPI PowerSettingUnregisterNotification(HPOWERNOTIFY handle)
+ DWORD WINAPI PowerWriteACValueIndex(HKEY key, const GUID *scheme, const GUID *subgroup, const GUID *setting, DWORD index)
+ {
+    FIXME("(%p,%s,%s,%s,0x%08lx) stub!\n", key, debugstr_guid(scheme), debugstr_guid(subgroup), debugstr_guid(setting), index);
+-   return ERROR_SUCCESS;
++   return ERROR_CALL_NOT_IMPLEMENTED;
+ }
+ 
+ DWORD WINAPI PowerWriteDCValueIndex(
+@@ -819,37 +805,6 @@ DWORD WINAPI PowerWriteDCValueIndex(
+ )
+ {
+    FIXME("(%p,%s,%s,%s,0x%08lx) stub!\n", key, debugstr_guid(scheme), debugstr_guid(subgroup), debugstr_guid(setting), index);
+-   return ERROR_SUCCESS;
+-}
+-
+-DWORD WINAPI PowerReadACValueIndex(
+-   HKEY       key,
+-   const GUID *scheme,
+-   const GUID *subgroup,
+-   const GUID *setting,
+-   LPDWORD    AcValueIndex
+-)
+-{
+-    FIXME("(%p,%s,%s,%s,0x%08lx) stub!\n", key, debugstr_guid(scheme), debugstr_guid(subgroup), debugstr_guid(setting));
+-    return ERROR_SUCCESS;
+-}
+-
+-DWORD WINAPI PowerReadDCValueIndex(
+-    HKEY       key,
+-    const GUID *scheme,
+-    const GUID *subgroup,
+-    const GUID *setting,
+-    LPDWORD    DcValuetIndex
+-)
+-{
+-    FIXME("(%p,%s,%s,%s,0x%08lx) stub!\n", key, debugstr_guid(scheme), debugstr_guid(subgroup), debugstr_guid(setting));
+-    return ERROR_SUCCESS;
+-}
+-
+-DWORD WINAPI
+-PowerReadACValue(HKEY RootPowerKey, const GUID *Scheme, const GUID *SubGroup, const GUID *PowerSettings, PULONG Type, PUCHAR Buffer, DWORD *BufferSize)
+-{
+-   FIXME("(%p,%s,%s,%s,%p,%p,%p) stub!\n", RootPowerKey, debugstr_guid(Scheme), debugstr_guid(SubGroup), debugstr_guid(PowerSettings), Type, Buffer, BufferSize);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+ }
+ 
+diff --git a/sdk/lib/apisets/phoenix_apisets.inc b/sdk/lib/apisets/phoenix_apisets.inc
+index be4172d8..b5d95cc2 100644
+--- a/sdk/lib/apisets/phoenix_apisets.inc
++++ b/sdk/lib/apisets/phoenix_apisets.inc
+@@ -5,3 +5,4 @@ PHX_APISET(L"api-ms-win-core-winrt-string-l1-1-0", L"combase.dll")
+ PHX_APISET(L"api-ms-win-core-winrt-l1-1-0", L"combase.dll")
+ PHX_APISET(L"api-ms-win-core-realtime-l1-1-1", L"kernel32.dll")
+ PHX_APISET(L"api-ms-win-core-handle-l1-1-0", L"kernel32.dll")
++PHX_APISET(L"api-ms-win-power-setting-l1-1-0", L"powrprof.dll")
+-- 
+2.43.0
+

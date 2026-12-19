@@ -66,3 +66,18 @@ Same pinned three x64 images re-audited with the actual curated source mapping. 
 | Missing named exports in mapped hosts | 0 | 0 |
 
 The remaining 9 API-set references comprise 3 power-base, 3 power-setting, and 3 DPI/scaling. Real clock/object behavior and loader paths were exercised with synthetic AMD64 fixtures; full suspend and power APIs remain absent. This is a 70% reduction in the original unresolved API-set **reference inventory**, not a browser readiness metric. No Brave binary executed. See [3O audit](../tests/results/phase3o-brave-import-audit.txt), [phase report](phase3o.md).
+
+## Phase 3P checkpoint (2026-12-19)
+
+The identical pinned three native x64 images were audited with the actual source mapping. The exact power-setting-l1-1-0 contract resolves to powrprof, which now genuinely reads legacy user policy and returns typed AC/DC values and a locally scoped scheme GUID.
+
+| Category | Phase 3O | Phase 3P |
+|---|---:|---:|
+| Distinct missing direct normal pairs in existing OS DLLs | 0 | 0 |
+| Missing normal + delay OS export references | 29 | 29 |
+| Missing-module import references | 30 | 30 |
+| Unresolved API-set import references | 9 | 6 |
+| Explicitly mapped API-set references | 21 | 24 |
+| Missing named exports in mapped hosts | 0 | 0 |
+
+Remaining API-set references: three power-base and three DPI. The 80% reduction is static reference inventory progress, not browser readiness. Synthetic guest tests prove the specified read-only settings, not full power policy or the browser. No Brave image executed. See [3P audit](../tests/results/phase3p-brave-import-audit.txt) and [phase report](phase3p.md).

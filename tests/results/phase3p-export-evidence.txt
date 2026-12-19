@@ -1,0 +1,2 @@
+powrprof: 37 -> 37 named exports; exact name/ordinal mapping preserved
+ntdll: 1837 -> 1837 named exports; exact name/ordinal mapping preserved

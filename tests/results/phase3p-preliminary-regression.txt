@@ -1,0 +1,18 @@
+Initial candidate a9360ac41b55bb7891a370d72e8f6da6fb8a9c3cbdb1296010c3e2126ac699ab
+The new fixture terminated at a deliberately inaccessible output address. FAT report file was zero bytes after VM stop; no preliminary pass count was recovered.
+<powrprof.dll:4e92> (X:\reactos\System32\powrprof.dll@8d000000)
+err:(/win32ss/user/user32/windows/messagebox.c:1048) MessageBox: L"The instruction at \"0x8d004e92\" referenced memory at \"0x00ee0000\". The memory could not be \"written\".\r\n\nClick on OK to terminate the program.\nClick on CANCEL to debug the program."
+
+Second candidate b723315ddf0b95d536fb5db271cbc719a090a56bf0728ee6c7cf2601ef91f63f
+Native VM copy on a protected user address entered the existing kernel debugger. No complete report.
+Entered debugger on last-chance exception (Exception Code: 0xc0000005) (Page Fault)
+Memory at 0x0000000000EE0000 could not be accessed
+Frames:
+[FFFFF88072EAA620] <ntoskrnl.exe:2f4de>
+[FFFFF88072EAA670] <ntoskrnl.exe:f32e6>
+[FFFFF88072EAA970] <ntoskrnl.exe:f35e9>
+[FFFFF88072EAAA00] <ntoskrnl.exe:f8be5>
+[FFFFF88072EAAAB0] <ntoskrnl.exe:56f1>
+[000000000022FA88] <ntdll.dll:5a23f>
+[000000000022FA90] <powrprof.dll:4b5d>
+[000000000022FA98] <0000000200000001>
