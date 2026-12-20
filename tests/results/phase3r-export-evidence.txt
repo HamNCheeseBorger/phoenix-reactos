@@ -1,0 +1,9 @@
+Compared the System32 files extracted from both ISOs with x86_64-w64-mingw32-objdump -p.
+3Q SHA-256 d48d692c54ef026377389bb14a96dcf645609c53e4aae1956b01eb0b2b374299
+3R SHA-256 059ec5748ba7bf0ada86757dbc3b68bb8a8dfef03505cefb2e9046171de4969a
+devcpux.dll: 1 -> 1 named exports; every prior named ordinal preserved
+hal.dll: 63 -> 63 named exports; every prior named ordinal preserved
+halmp.dll: 63 -> 63 named exports; every prior named ordinal preserved
+ntdll.dll: 1837 -> 1837 named exports; every prior named ordinal preserved
+ntoskrnl.exe: 1516 -> 1516 named exports; every prior named ordinal preserved
+powrprof.dll: 37 -> 37 named exports; every prior named ordinal preserved

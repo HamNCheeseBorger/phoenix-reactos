@@ -1,0 +1,87 @@
+PASS native AMD64 process
+PASS set poison shadow directory
+PASS exact alias resolves to powrprof
+PASS poison shadow bypassed
+PASS unknown adjacent contract not guessed
+PASS all API and native functions resolve
+PASS open volatile hardware FADT registry
+PASS extract independently published real FADT
+INFO firmware table length=116 revision=1 byte45=0 checksum=0 valid_profile=0
+PASS private kernel HAL profile matches independently read table
+PASS native battery state query succeeds
+INFO role V2=1 expected=1 battery=0
+PASS V2 role agrees with firmware or native battery state
+PASS V1 maps slate to mobile and preserves other roles
+PASS legacy role matches V1
+PASS invalid role versions unspecified
+PASS private native profile rejects input
+PASS private native profile rejects short output
+PASS private native profile unavailable through public wrapper
+PASS native capabilities query succeeds
+PASS modern power-base capabilities success
+PASS capabilities bytes equal native data
+PASS legacy GetPwrCapabilities agrees
+INFO caps S5=1 S1=0 S2=0 S3=0 S4=0 battery=0
+PASS guest ACPI shutdown capability recorded
+PASS public battery state query succeeds
+PASS battery state matches native snapshot
+PASS battery-less guest reports no battery
+PASS legacy system power status battery agrees
+PASS oversized output uses only defined capability span
+PASS capabilities rejects short buffer
+PASS battery rejects nonnull input even zero length
+PASS execution state rejects null input with nonzero length
+PASS null output with adequate length rejected
+PASS null and zero output too small
+PASS unimplemented idle query explicitly fails
+PASS unbacked processor limits explicitly fail
+PASS private request object transport blocked at public API
+PASS unknown information class explicitly fails
+PASS allocate protected output span fixture
+PASS make second page noaccess
+PASS noaccess output rejected
+PASS cross page output rejected without write
+PASS make second page readonly
+PASS readonly output rejected
+PASS uncommitted/wrapping address rejected
+PASS free test span
+PASS initial execution state known
+PASS initial public state equals native
+PASS create native power request
+PASS set display request
+PASS actual native display bit exposed through alias
+PASS set system request
+PASS actual combined bits exposed through alias
+PASS clear display request
+PASS remaining native system bit
+PASS close final handle releases request
+PASS actual aggregate returns to initial
+PASS lookup shutdown privilege
+PASS lookup create pagefile privilege
+PASS open own process token
+PASS disable fixture shutdown privilege
+PASS disable fixture pagefile privilege
+PASS read disabled fixture token privileges
+INFO process before shutdown=00000000 pagefile=00000001
+PASS read execution state without enabling privileges
+PASS unsupported policy write does not succeed
+PASS unsupported hibernation change does not succeed
+PASS role unchanged with disabled process privileges
+PASS token privilege attributes exactly unchanged
+INFO process after shutdown=00000000 pagefile=00000001
+PASS create real restricted token
+PASS restricted token power privileges disabled
+PASS impersonate restricted token
+PASS open real impersonation token
+PASS thread power privileges disabled
+PASS restricted read permitted
+PASS restricted platform role matches
+PASS restricted policy write rejected
+PASS thread token privileges unchanged
+PASS revert restricted impersonation
+PASS static power-base fixture loads
+PASS static alias executes actual role and power state
+PASS forwarded power-base fixture loads
+PASS forwarder reaches identical public query
+SUMMARY pass=80 fail=0
+COMPLETE

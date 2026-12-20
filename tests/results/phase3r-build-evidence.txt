@@ -1,0 +1,38 @@
+Native AMD64 Debug, DLL_EXPORT_VERSION=0x600
+CMake 3.28.3 / Ninja 1.11.1 / MinGW-w64 GCC 13-posix / host GCC 13.3.0
+QEMU 8.2.2 with KVM, pc-i440fx-8.2, host CPU, 1 vCPU, 1024 MiB, std VGA, -nic none.
+Source 9fef67bfaa95a7297378c1ed724d4afada411a33
+Tree   22f36c47b7964ed4f524f6d942f85e92a2008b18
+cmake --build build-amd64 --target hal halmp ntoskrnl powrprof ntdll devcpux --parallel 6
+bash tests/fixtures/phase3r/build.sh
+bash tests/build-api-live.sh
+
+Initial incremental build (selected link output)
+[40/63] Linking C static library sdk/lib/apisets/libapisets.a
+[45/63] Linking C shared module dll/ntdll/ntdll.dll
+[52/63] Linking C shared module dll/shellext/devcpux/devcpux.dll
+[55/63] Linking C static library sdk/lib/drivers/arbiter/libarbiter_hal.a
+[57/63] Linking C shared module hal/halx86/halmp.dll
+[58/63] Linking C shared module hal/halx86/hal.dll
+[62/63] Linking C shared module dll/win32/powrprof/powrprof.dll
+[63/63] Linking CXX executable ntoskrnl/ntoskrnl.exe
+[6/11] Linking C shared module hal/halx86/hal.dll
+[7/11] Linking C shared module hal/halx86/halmp.dll
+[9/11] Linking C shared module dll/win32/powrprof/powrprof.dll
+[11/11] Linking CXX executable ntoskrnl/ntoskrnl.exe
+
+After correcting platform role fallback and version handling
+[7/11] Linking C shared module hal/halx86/hal.dll
+[8/11] Linking C shared module hal/halx86/halmp.dll
+[9/11] Linking C shared module dll/win32/powrprof/powrprof.dll
+[11/11] Linking CXX executable ntoskrnl/ntoskrnl.exe
+Unchanged targets reused. Existing unused-header and ISO filename warnings. No build errors.
+059ec5748ba7bf0ada86757dbc3b68bb8a8dfef03505cefb2e9046171de4969a  lab/api-live-vHi4TRvL/phoenix-api-live.iso
+
+Final ISO files extracted with xorriso and compared to their build grafts
+eac438ab42f0e75a2cc4c17bf02918c753ed0ae7d3e7692a59db5b63424e9d00  reactos/system32/devcpux.dll
+e3116f4a14c644434aac05f470eda9150e4fba820136346d4593dc5b54979a90  reactos/system32/hal.dll
+43c7f4db030064d791c9467f10edcdfff73c1e7ea977634981a2f85e7c16502e  reactos/system32/halmp.dll
+297a17753cceb8ac5450de75016f0a403cb9fc6dca23ac403fad4035e9aff560  reactos/system32/ntdll.dll
+6fbf74b0ba15118ae74b7ccbb6ba69885535359b67487005e3704a7c3db1ae04  reactos/system32/ntoskrnl.exe
+211cf369521c10f91b7679feb9d347a06e3b00f03fadce0ff6c1f4f3d2933fc0  reactos/system32/powrprof.dll

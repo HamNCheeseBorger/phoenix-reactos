@@ -1,0 +1,38 @@
+PASS valid checksummed ACPI profile decoded
+PASS valid checksummed ACPI profile decoded
+PASS valid checksummed ACPI profile decoded
+PASS valid checksummed ACPI profile decoded
+PASS valid checksummed ACPI profile decoded
+PASS valid checksummed ACPI profile decoded
+PASS valid checksummed ACPI profile decoded
+PASS valid checksummed ACPI profile decoded
+PASS valid checksummed ACPI profile decoded
+PASS reserved profile maps to unspecified
+PASS ACPI 1.0 reserved profile rejected
+PASS corrupt checksum rejected
+PASS truncated mapped span rejected
+PASS short header rejected
+PASS wrong table signature rejected
+PASS declared table shorter than field rejected
+PASS oversized declaration rejected
+PASS null table rejected
+PASS null profile rejected
+PASS specified profile takes precedence over battery state
+PASS specified profile takes precedence over battery state
+PASS specified profile takes precedence over battery state
+PASS specified profile takes precedence over battery state
+PASS specified profile takes precedence over battery state
+PASS specified profile takes precedence over battery state
+PASS specified profile takes precedence over battery state
+PASS V1 slate maps to mobile
+PASS V2 slate represented
+PASS reserved version unspecified
+PASS reserved role unspecified
+PASS missing profile with battery selects mobile
+PASS missing profile without battery selects desktop
+PASS battery query failed, role remains unspecified
+PASS missing profile with battery selects mobile
+PASS missing profile without battery selects desktop
+PASS battery query failed, role remains unspecified
+PARSER pass=36 fail=0
+COMPLETE

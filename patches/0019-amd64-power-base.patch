@@ -1,0 +1,395 @@
+Phase 3R - AMD64 power queries and ACPI/battery platform role
+
+Base: e8d9ae4503cfeb7d67535b59d610b936b78f4469
+Source: 064c04ecfa4202175afc441f1f2b82e9e4566873 Implement native AMD64 power-base queries and verified ACPI platform profile
+Source: 9fef67bfaa95a7297378c1ed724d4afada411a33 Use native battery state for missing platform roles and map V1 tablets to mobile
+
+ dll/shellext/devcpux/processor.c               | 11 +++-
+ dll/win32/powrprof/phoenix_power.c             |  6 +-
+ dll/win32/powrprof/powrprof.c                  | 81 ++++++++++++++++++++++----
+ hal/halx86/acpi/halacpi.c                      | 15 +++++
+ hal/halx86/generic/sysinfo.c                   | 15 +++++
+ hal/halx86/include/halacpi.h                   |  4 ++
+ ntoskrnl/po/power.c                            | 28 +++++++++
+ sdk/include/reactos/phoenix_platform_profile.h | 48 +++++++++++++++
+ sdk/lib/apisets/phoenix_apisets.inc            |  1 +
+ 9 files changed, 192 insertions(+), 17 deletions(-)
+
+diff --git a/dll/shellext/devcpux/processor.c b/dll/shellext/devcpux/processor.c
+index 06c2667af2c22f39da50be8f1c883a4f2e62343d..fb24b0361c398ad4fe2617a321ce4ade5746c9dc 100644
+--- a/dll/shellext/devcpux/processor.c
++++ b/dll/shellext/devcpux/processor.c
+@@ -124,9 +124,14 @@ ProcessorDlgProc (HWND hDlg, UINT uMessage, WPARAM wParam, LPARAM lParam)
+             SetDlgItemTextW(hDlg, IDC_MODEL, szModel);
+             SetDlgItemTextW(hDlg, IDC_STEPPING, szStepping);
+ 
+-            CallNtPowerInformation(11, NULL, 0, &PowerInfo, sizeof(PowerInfo));
+-            StringCbPrintfW(szCurrentMhz, sizeof(szCurrentMhz), szMhz, PowerInfo.CurrentMhz);
+-            SetDlgItemTextW(hDlg, IDC_CORESPEED, szCurrentMhz);
++            if (CallNtPowerInformation(ProcessorInformation, NULL, 0,
++                                       &PowerInfo, sizeof(PowerInfo)) == 0)
++            {
++                StringCbPrintfW(szCurrentMhz, sizeof(szCurrentMhz), szMhz, PowerInfo.CurrentMhz);
++                SetDlgItemTextW(hDlg, IDC_CORESPEED, szCurrentMhz);
++            }
++            else
++                SetDlgItemTextW(hDlg, IDC_CORESPEED, L"");
+ 
+             return TRUE;
+         }
+diff --git a/dll/win32/powrprof/phoenix_power.c b/dll/win32/powrprof/phoenix_power.c
+index 60ec732f503909c1b45e7a7022a6da242cae4b58..1f7bf4d770614634919a11c19d0e46bb936060db 100644
+--- a/dll/win32/powrprof/phoenix_power.c
++++ b/dll/win32/powrprof/phoenix_power.c
+@@ -33,7 +33,7 @@ static const GUID SleepIdle =
+  * page in the small caller span before copying in user space. Never alter
+  * protections or access another process. This is a preflight, not a lock:
+  * callers must keep buffers mapped and stable for the duration of the call. */
+-static BOOL Accessible(const void *Pointer, SIZE_T Size, BOOL Write)
++BOOL PhoenixPowerAccessible(const void *Pointer, SIZE_T Size, BOOL Write)
+ {
+     ULONG_PTR Address = (ULONG_PTR)Pointer, End, Base, Next;
+     MEMORY_BASIC_INFORMATION Info;
+@@ -66,13 +66,13 @@ static BOOL Accessible(const void *Pointer, SIZE_T Size, BOOL Write)
+ }
+ static BOOL Capture(void *Local, const void *Caller, SIZE_T Size)
+ {
+-    if (!Accessible(Caller, Size, FALSE)) return FALSE;
++    if (!PhoenixPowerAccessible(Caller, Size, FALSE)) return FALSE;
+     memcpy(Local, Caller, Size);
+     return TRUE;
+ }
+ static BOOL Publish(void *Caller, const void *Local, SIZE_T Size)
+ {
+-    if (!Accessible(Caller, Size, TRUE)) return FALSE;
++    if (!PhoenixPowerAccessible(Caller, Size, TRUE)) return FALSE;
+     memcpy(Caller, Local, Size);
+     return TRUE;
+ }
+diff --git a/dll/win32/powrprof/powrprof.c b/dll/win32/powrprof/powrprof.c
+index 2095940871365a9a70b6fd9805fe58f2e8afd70d..7746a864ff4d486f3f5d659d8a806e4b9290bcac 100644
+--- a/dll/win32/powrprof/powrprof.c
++++ b/dll/win32/powrprof/powrprof.c
+@@ -28,6 +28,7 @@
+ #include <ndk/pofuncs.h>
+ #include <ndk/rtlfuncs.h>
+ #include <ndk/setypes.h>
++#include <phoenix_platform_profile.h>
+ #include <powrprof.h>
+ #include <wine/debug.h>
+ #include <wine/unicode.h>
+@@ -278,6 +279,9 @@ AcquirePwrProfSemaphore(VOID)
+ 
+ 
+ BOOLEAN WINAPI WritePwrPolicy(PUINT puiID, PPOWER_POLICY pPowerPolicy);
++#ifdef _M_AMD64
++BOOL PhoenixPowerAccessible(const void *Pointer, SIZE_T Size, BOOL Write);
++#endif
+ 
+ NTSTATUS WINAPI
+ CallNtPowerInformation(POWER_INFORMATION_LEVEL InformationLevel,
+@@ -286,17 +290,49 @@ CallNtPowerInformation(POWER_INFORMATION_LEVEL InformationLevel,
+                        PVOID lpOutputBuffer,
+                        ULONG nOutputBufferSize)
+ {
+-    BOOLEAN old;
+-
+-	//Lohnegrim: In order to get the right results, we have to adjust our Privileges
+-    RtlAdjustPrivilege(SE_SHUTDOWN_PRIVILEGE, TRUE, FALSE, &old);
+-    RtlAdjustPrivilege(SE_CREATE_PAGEFILE_PRIVILEGE, TRUE, FALSE, &old);
++#ifdef _M_AMD64
++    union
++    {
++        SYSTEM_POWER_CAPABILITIES Capabilities;
++        SYSTEM_BATTERY_STATE Battery;
++        ULONG ExecutionState;
++    } Data;
++    ULONG Size;
++    NTSTATUS Status;
+ 
++    /* Only genuine public read queries are exposed here. No elevation,
++     * private transport, fabricated processor limits or power policy writes.
++     * Pass a small aligned local output to the kernel, not caller memory. */
++    switch (InformationLevel)
++    {
++        case SystemPowerCapabilities: Size = sizeof(Data.Capabilities); break;
++        case SystemBatteryState: Size = sizeof(Data.Battery); break;
++        case SystemExecutionState: Size = sizeof(Data.ExecutionState); break;
++        default: return STATUS_NOT_IMPLEMENTED;
++    }
++    if (lpInputBuffer || nInputBufferSize)
++        return STATUS_INVALID_PARAMETER;
++    if (nOutputBufferSize < Size)
++        return STATUS_BUFFER_TOO_SMALL;
++    if (!PhoenixPowerAccessible(lpOutputBuffer, Size, TRUE))
++        return STATUS_ACCESS_VIOLATION;
++    ZeroMemory(&Data, sizeof(Data));
++    Status = NtPowerInformation(InformationLevel, NULL, 0, &Data, Size);
++    if (NT_SUCCESS(Status))
++    {
++        if (!PhoenixPowerAccessible(lpOutputBuffer, Size, TRUE))
++            return STATUS_ACCESS_VIOLATION;
++        RtlCopyMemory(lpOutputBuffer, &Data, Size);
++    }
++    return Status;
++#else
++    /* Preserve the legacy forwarding contract without changing privileges. */
+     return NtPowerInformation(InformationLevel,
+                               lpInputBuffer,
+                               nInputBufferSize,
+                               lpOutputBuffer,
+                               nOutputBufferSize);
++#endif
+ }
+ 
+ BOOLEAN WINAPI
+@@ -744,16 +780,39 @@ DWORD WINAPI PowerReadFriendlyName(HKEY RootPowerKey, const GUID *Scheme,
+    return ERROR_CALL_NOT_IMPLEMENTED;
+ }
+ 
+-POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRole(void)
+-{
+-   FIXME("stub\n");
+-   return PlatformRoleDesktop;
+-}
+-
+ POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRoleEx(ULONG version)
+ {
++#ifdef _M_AMD64
++    SYSTEM_BATTERY_STATE Battery = {0};
++    ULONG Profile = 0;
++    NTSTATUS Status;
++
++    if (version != 1 && version != 2)
++        return PlatformRoleUnspecified;
++
++    Status = NtPowerInformation(PHX_POWER_PLATFORM_PROFILE, NULL, 0,
++                                &Profile, sizeof(Profile));
++    if (NT_SUCCESS(Status) && Profile != PlatformRoleUnspecified)
++        return (POWER_PLATFORM_ROLE)PhxResolvePlatformRole(Profile, version, 0, 0);
++    if (!NT_SUCCESS(Status) && Status != STATUS_NOT_SUPPORTED)
++        return PlatformRoleUnspecified;
++
++    /* No usable OEM preference. Consult the power manager without
++     * enabling privileges or treating an I/O error as "no battery". */
++    Status = NtPowerInformation(SystemBatteryState, NULL, 0,
++                                &Battery, sizeof(Battery));
++    return (POWER_PLATFORM_ROLE)PhxResolvePlatformRole(0, version,
++                                                        NT_SUCCESS(Status),
++                                                        Battery.BatteryPresent);
++#else
+     FIXME("%lu stub.\n", version);
+     return PlatformRoleDesktop;
++#endif
++}
++
++POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRole(void)
++{
++    return PowerDeterminePlatformRoleEx(1);
+ }
+ 
+ DWORD WINAPI PowerEnumerate(HKEY key, const GUID *scheme, const GUID *subgroup, POWER_DATA_ACCESSOR flags,
+diff --git a/hal/halx86/acpi/halacpi.c b/hal/halx86/acpi/halacpi.c
+index 782831ebd4104ac62448c0775c970ebbf0283203..31f1c260fa061a3ea5821950e5a56eb9b09b9779 100644
+--- a/hal/halx86/acpi/halacpi.c
++++ b/hal/halx86/acpi/halacpi.c
+@@ -9,6 +9,7 @@
+ /* INCLUDES *******************************************************************/
+ 
+ #include <hal.h>
++#include <phoenix_platform_profile.h>
+ #define NDEBUG
+ #include <debug.h>
+ 
+@@ -21,6 +22,11 @@ BOOLEAN HalpProcessedACPIPhase0;
+ BOOLEAN HalpPhysicalMemoryMayAppearAbove4GB;
+ 
+ FADT HalpFixedAcpiDescTable;
++#ifdef _M_AMD64
++/* Immutable after phase-zero firmware discovery. */
++ULONG HalpPreferredPowerProfile;
++BOOLEAN HalpPreferredPowerProfileValid;
++#endif
+ PDEBUG_PORT_TABLE HalpDebugPortTable;
+ PACPI_SRAT HalpAcpiSrat;
+ PBOOT_TABLE HalpSimpleBootFlagTable;
+@@ -818,6 +824,15 @@ HalpSetupAcpiPhase0(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
+ 
+     /* Copy it in the HAL static buffer */
+     RtlCopyMemory(&HalpFixedAcpiDescTable, Fadt, TableLength);
++#ifdef _M_AMD64
++    {
++        unsigned int Profile;
++        HalpPreferredPowerProfileValid =
++            PhxReadAcpiProfile((const unsigned char *)Fadt, Fadt->Header.Length, &Profile);
++        if (HalpPreferredPowerProfileValid)
++            HalpPreferredPowerProfile = Profile;
++    }
++#endif
+ 
+     /* Anything special this HAL needs to do? */
+     HalpAcpiDetectMachineSpecificActions(LoaderBlock, &HalpFixedAcpiDescTable);
+diff --git a/hal/halx86/generic/sysinfo.c b/hal/halx86/generic/sysinfo.c
+index 8e10a6c92f2bbf2987336576aa0e1151c9c115ad..7febf5e229b1e98c1666ab128499103fe6d2b773 100644
+--- a/hal/halx86/generic/sysinfo.c
++++ b/hal/halx86/generic/sysinfo.c
+@@ -10,6 +10,7 @@
+ /* INCLUDES *******************************************************************/
+ 
+ #include <hal.h>
++#include <phoenix_platform_profile.h>
+ typedef unsigned int UINT;
+ #include <x86x64/Cpuid.h>
+ 
+@@ -102,6 +103,20 @@ HaliQuerySystemInformation(IN HAL_QUERY_INFORMATION_CLASS InformationClass,
+                            OUT PULONG ReturnedLength)
+ {
+ #define REPORT_THIS_CASE(X) case X: DPRINT1("Unhandled case: %s\n", #X); break
++#ifdef _M_AMD64
++    if (InformationClass == PHX_HAL_PLATFORM_PROFILE)
++    {
++        *ReturnedLength = sizeof(ULONG);
++        if (BufferSize < sizeof(ULONG))
++            return STATUS_INFO_LENGTH_MISMATCH;
++        if (!Buffer)
++            return STATUS_INVALID_PARAMETER;
++        if (!HalpPreferredPowerProfileValid)
++            return STATUS_NOT_SUPPORTED;
++        *(PULONG)Buffer = HalpPreferredPowerProfile;
++        return STATUS_SUCCESS;
++    }
++#endif
+     switch (InformationClass)
+     {
+         REPORT_THIS_CASE(HalInstalledBusInformation);
+diff --git a/hal/halx86/include/halacpi.h b/hal/halx86/include/halacpi.h
+index 532f00b27cc733b2db83e503cb6bc109f2b48eb0..6bea082516e0c1bfddc35e80d89451ee11643051 100644
+--- a/hal/halx86/include/halacpi.h
++++ b/hal/halx86/include/halacpi.h
+@@ -26,6 +26,10 @@ HalpAcpiGetTable(
+ 
+ /* The Fixed ACPI Description Table, parsed at phase 0 */
+ extern FADT HalpFixedAcpiDescTable;
++#ifdef _M_AMD64
++extern ULONG HalpPreferredPowerProfile;
++extern BOOLEAN HalpPreferredPowerProfileValid;
++#endif
+ 
+ /* acpi/irqtrans.c */
+ CODE_SEG("PAGE")
+diff --git a/ntoskrnl/po/power.c b/ntoskrnl/po/power.c
+index 8a8f84c5a4c52aa6cc2fdd4b978c5fc4bd9a21f0..471b89fcac2c40bbce89642e84e59a73f05ee0d4 100644
+--- a/ntoskrnl/po/power.c
++++ b/ntoskrnl/po/power.c
+@@ -30,6 +30,7 @@ SYSTEM_POWER_CAPABILITIES PopCapabilities;
+ 
+ #ifdef _M_AMD64
+ #include <phoenix_power.h>
++#include <phoenix_platform_profile.h>
+ 
+ /* Non-waitable Object Manager objects: final deletion retires all counts.
+  * The lock protects membership, counts and aggregates. Never touch user
+@@ -1105,6 +1106,7 @@ PopQueryBatteryState(
+     if (!NT_SUCCESS(Status))
+     {
+         DPRINT1("Failed to query battery information: Status: 0x%08lX\n", Status);
++        goto Exit;
+     }
+ 
+     /* Query the battery status */
+@@ -1189,6 +1191,32 @@ NtPowerInformation(IN POWER_INFORMATION_LEVEL PowerInformationLevel,
+     }
+ 
+ #ifdef _M_AMD64
++    if (PowerInformationLevel == PHX_POWER_PLATFORM_PROFILE)
++    {
++        ULONG Profile, Returned;
++        if (InputBuffer || InputBufferLength)
++            return STATUS_INVALID_PARAMETER;
++        if (!OutputBuffer || OutputBufferLength < sizeof(Profile))
++            return STATUS_BUFFER_TOO_SMALL;
++        if (!PopAcpiPresent)
++            return STATUS_NOT_SUPPORTED;
++        Status = HalQuerySystemInformation(PHX_HAL_PLATFORM_PROFILE,
++                                           sizeof(Profile), &Profile, &Returned);
++        if (!NT_SUCCESS(Status))
++            return Status;
++        if (Returned != sizeof(Profile) || Profile > 8)
++            return STATUS_DATA_ERROR;
++        _SEH2_TRY
++        {
++            *(PULONG)OutputBuffer = Profile;
++        }
++        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
++        {
++            _SEH2_YIELD(return _SEH2_GetExceptionCode());
++        }
++        _SEH2_END;
++        return STATUS_SUCCESS;
++    }
+     if (PowerInformationLevel == PHX_POWER_CREATE ||
+         PowerInformationLevel == PHX_POWER_ACTION ||
+         PowerInformationLevel == PHX_POWER_QUERY_OBJECT ||
+diff --git a/sdk/include/reactos/phoenix_platform_profile.h b/sdk/include/reactos/phoenix_platform_profile.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..8282f58feffefb429a94c0c2aff648ae97a085a4
+--- /dev/null
++++ b/sdk/include/reactos/phoenix_platform_profile.h
+@@ -0,0 +1,48 @@
++/* SPDX-License-Identifier: BSD-2-Clause
++ * Private scalar firmware-profile query; no physical addresses exposed.
++ * Parser also built as a freestanding host fixture. */
++#pragma once
++#define PHX_HAL_PLATFORM_PROFILE ((HAL_QUERY_INFORMATION_CLASS)0x50485805)
++#define PHX_POWER_PLATFORM_PROFILE ((POWER_INFORMATION_LEVEL)0x50485805)
++
++/* ACPI FADT description header + Preferred_PM_Profile at byte 45.
++ * ACPI 1.0 has a reserved byte there. Reject short, corrupt and oversized
++ * tables; reserved role values mean unspecified, not a guessed desktop. */
++static inline int
++PhxReadAcpiProfile(const unsigned char *Table, unsigned int Available,
++                   unsigned int *Profile)
++{
++    unsigned int Length, i;
++    unsigned char Sum = 0;
++    if (!Table || !Profile || Available < 46 ||
++        Table[0] != 'F' || Table[1] != 'A' || Table[2] != 'C' || Table[3] != 'P')
++        return 0;
++    Length = (unsigned int)Table[4] | ((unsigned int)Table[5] << 8) |
++             ((unsigned int)Table[6] << 16) | ((unsigned int)Table[7] << 24);
++    if (Length < 46 || Length > Available || Length > 4096 || Table[8] < 2)
++        return 0;
++    for (i = 0; i < Length; ++i)
++        Sum = (unsigned char)(Sum + Table[i]);
++    if (Sum) return 0;
++    *Profile = Table[45] <= 8 ? Table[45] : 0;
++    return 1;
++}
++
++/* Public role policy is separate from parsing the firmware table.
++ * A reported absence of batteries differs from an unsuccessful query.
++ * Role numbers follow POWER_PLATFORM_ROLE and the ACPI preferred profile. */
++static inline unsigned int
++PhxResolvePlatformRole(unsigned int Profile, unsigned int Version,
++                       int BatteryKnown, int BatteryPresent)
++{
++    if ((Version != 1 && Version != 2) || Profile > 8)
++        return 0;
++    if (Profile == 0)
++    {
++        if (!BatteryKnown)
++            return 0;
++        return BatteryPresent ? 2U : 1U; /* Mobile or Desktop */
++    }
++    /* Slate is represented as Mobile for pre-Windows 8 callers. */
++    return Profile == 8 && Version == 1 ? 2U : Profile;
++}
+diff --git a/sdk/lib/apisets/phoenix_apisets.inc b/sdk/lib/apisets/phoenix_apisets.inc
+index 2f56a80b2160fa3e63b22517035152afba397fff..a05533cb0f9860df69ce3eb4fc4a49e7a11b953a 100644
+--- a/sdk/lib/apisets/phoenix_apisets.inc
++++ b/sdk/lib/apisets/phoenix_apisets.inc
+@@ -7,3 +7,4 @@ PHX_APISET(L"api-ms-win-core-realtime-l1-1-1", L"kernel32.dll")
+ PHX_APISET(L"api-ms-win-core-handle-l1-1-0", L"kernel32.dll")
+ PHX_APISET(L"api-ms-win-power-setting-l1-1-0", L"powrprof.dll")
+ PHX_APISET(L"api-ms-win-shcore-scaling-l1-1-1", L"shcore.dll")
++PHX_APISET(L"api-ms-win-power-base-l1-1-0", L"powrprof.dll")

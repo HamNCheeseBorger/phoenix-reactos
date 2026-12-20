@@ -2,16 +2,16 @@
 
 Start here if you are a human contributor or a coding agent joining the project with no prior conversation.
 
-## Verified checkpoint (Phase 3Q, 2026-12-19)
+## Verified checkpoint (Phase 3R, 2026-12-19)
 
 This repository is the **development harness and patch series**, not a full ReactOS source fork. The separate upstream checkout is reconstructed from the pinned base below. Do not confuse commits in this GitHub repository with commits in that source checkout.
 
 - Base upstream: [ReactOS f931465ce595b06cf24fc3134450cabfffc6bfc9](https://github.com/reactos/reactos/commit/f931465ce595b06cf24fc3134450cabfffc6bfc9).
-- Source checkout checkpoint: `e8d9ae4503cfeb7d67535b59d610b936b78f4469` on local branch `phoenix/phase3q-system-dpi`; verified tree `435eb3d706f798df15412a33da3b4b63b377ec92`. This is a historical local commit ID; the same tree can be reconstructed with the patches, but locally recreated commits need not have identical IDs.
+- The source checkout is at `9fef67bfaa95a7297378c1ed724d4afada411a33` on `phoenix/phase3r-power-base`. Reconstruct tree `22f36c47b7964ed4f524f6d942f85e92a2008b18` with the ordered patches. Commit IDs may differ on replay.
 - Architecture: native AMD64 Debug, NT6 export table `DLL_EXPORT_VERSION=0x600` (not an NT6 kernel).
-- Tested environment: isolated QEMU/KVM, BIOS i440fx, 1 visible CPU, 1 GiB RAM. No networking or hard disk during Phase 3Q.
-- All 905 targeted Phase 3 checks passed in the 3Q candidate; [86 new](../tests/results/phase3q-regression.txt), [819 earlier](../tests/results/phase3q-earlier-regression.txt); [separate NX diagnostic rerun](../tests/results/phase3q-nx-rerun.txt) 5/5 matches.
-- Candidate SHA-256: `d48d692c54ef026377389bb14a96dcf645609c53e4aae1956b01eb0b2b374299`. ISO is local only and not included in Git.
+- Tested environment: isolated QEMU/KVM, BIOS i440fx, 1 visible CPU, 1 GiB RAM. No networking or hard disk during Phase 3R.
+- All 985 targeted Phase 3 checks passed on the corrected 3R build. See [80 new](../tests/results/phase3r-regression.txt), [905 earlier](../tests/results/phase3r-earlier-regression.txt), [36 separate host tests](../tests/results/phase3r-parser.txt) and [five NX diagnostic matches](../tests/results/phase3r-nx-rerun.txt).
+- Candidate SHA-256: `059ec5748ba7bf0ada86757dbc3b68bb8a8dfef03505cefb2e9046171de4969a`. ISO is local only and not included in Git.
 - Prior installed recovery snapshot and baseline ISO were preserved.
 
 ## Reading order
@@ -19,8 +19,8 @@ This repository is the **development harness and patch series**, not a full Reac
 1. [AGENTS.md](../AGENTS.md): project operating rules, safety boundaries, definition of done.
 2. [README.md](../README.md): goal, architecture and scope.
 3. [WORKSPACE.md](../WORKSPACE.md): chronological record.
-4. [Phase 3Q](phase3q.md) and its linked tests, then specific older phase notes if changing their code.
-5. [Brave audit](brave-x64.md), [Phase 3Q audit](../tests/results/phase3q-brave-import-audit.txt), and [hardware plan](hardware-dell-precision-7730.md).
+4. [Phase 3R](phase3r.md) and its linked tests, then specific older phase notes if changing their code.
+5. [Brave audit](brave-x64.md), [Phase 3R audit](../tests/results/phase3r-brave-import-audit.txt), and [hardware plan](hardware-dell-precision-7730.md).
 
 ## Patch sequence (apply only to a clean upstream source checkout)
 
@@ -44,20 +44,21 @@ This repository is the **development harness and patch series**, not a full Reac
 | 16 | [0016](../patches/0016-amd64-realtime-handles.patch) | 3O: precise interrupt clocks, object identity and two aliases |
 | 17 | [0017](../patches/0017-amd64-power-scheme-read.patch) | 3P: real legacy-profile AC/DC scheme reads and power-setting alias |
 | 18 | [0018](../patches/0018-amd64-system-dpi.patch) | 3Q: native system DPI and process registration, scaling alias |
+| 19 | [0019](../patches/0019-amd64-power-base.patch) | 3R power queries, firmware and battery platform roles, power-base mapping |
 
 ### Independent reproduction
 
 Use a **new development directory**, not the existing lab with recovery data. On a compatible Linux Mint/Ubuntu 24.04 AMD64 host with git, C/C++ build tools, QEMU/KVM, mtools and xorriso already available, clone the harness. Run `bash setup.sh` to pin upstream and unpack local toolchain packages. Build the pristine baseline with `bash build.sh`, then preserve its ISO and checksum separately before changing source. The setup script refuses to overwrite a patched source checkout. The exact host package set is recorded in [toolchain-manifest.txt](../toolchain-manifest.txt); a fresh-host end-to-end setup has not been validated.
 
-The following reconstruction sequence has been verified in an isolated Git index against the exact 3Q source tree ([replay evidence](../tests/results/phase3q-patch-replay.txt)); a fresh-host end-to-end build remains unverified.
+The following reconstruction sequence has been verified in an isolated Git index against the exact 3R source tree ([replay evidence](../tests/results/phase3r-patch-replay.txt)); a fresh-host end-to-end build remains unverified.
 
 ```bash
 # From the NEW harness root; run in Bash.
 set -euo pipefail
 test "$(git -C source rev-parse HEAD)" = f931465ce595b06cf24fc3134450cabfffc6bfc9
 test -z "$(git -C source status --porcelain)"
-git -C source switch -c phoenix/reconstructed-3q
-for patch in "$PWD"/patches/{0001,0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018}-*.patch; do
+git -C source switch -c phoenix/reconstructed-3r
+for patch in "$PWD"/patches/{0001,0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019}-*.patch; do
   git -C source apply --check "$patch"
   git -C source apply --index "$patch"
   git -C source diff --cached --check
@@ -65,7 +66,7 @@ for patch in "$PWD"/patches/{0001,0002,0003,0004,0005,0006,0007,0008,0009,0010,0
 done
 ```
 
-Check the ordered patches without altering the current checkout/index with `bash tools/verify-patch-replay.sh 435eb3d706f798df15412a33da3b4b63b377ec92`. Configure your own Git identity for these local commits. If any patch fails, stop and inspect the pinned source/patch version; do not skip it, apply with fuzz, or reset an existing developer's checkout.
+Check the ordered patches without altering the current checkout/index with `bash tools/verify-patch-replay.sh 22f36c47b7964ed4f524f6d942f85e92a2008b18`. Configure your own Git identity for these local commits. If any patch fails, stop and inspect the pinned source/patch version; do not skip it, apply with fuzz, or reset an existing developer's checkout.
 
 Build in a separate output directory or preserve the Phase 1 bootcd before rebuilding. Source `env.sh` in each new build shell. Incremental builds should explicitly regenerate the targets touched by the proposed change, including ntoskrnl/ntdll when modifying a syscall. `tests/build-api-live.sh` stages a uniquely named ISO without overwriting bootcd.iso; it only explicitly rebuilds kernel32 and assumes the other grafted files and boot artifacts are current. A patched fresh build should use the regular build pipeline (after preserving the baseline). Record actual commands, toolchain version and ISO checksum.
 
@@ -77,7 +78,7 @@ Tests must validate actual observable behavior, error paths, independent instanc
 
 ## Current boundaries, work queues and design intent
 
-- **Application:** 0 distinct direct missing normal OS DLL/function pairs in the pinned three-file Brave audit, down from 33 initially. Missing normal+delay OS import references remain 29; mitigation and WER exports are limited real subsets. 27 API-set reference entries map to existing host exports, 3 remain unresolved, and 30 missing-module reference entries remain. Browser launch and browser sandbox safety have not been established.
+- **Application compatibility.** The pinned three-file Brave audit fell from 33 missing direct normal DLL/function pairs in existing OS libraries to zero. All 30 API-set references map to existing host exports. There are still 29 missing OS export references and 30 missing-module references. Browser startup and sandbox behavior remain unverified.
 - **Phase 3G (verified):** native page priorities are backed by an actual legacy MC_USER page-list ordering policy, with bounded PFN-locked trimming. New allocation ordering (not actual pressure-driven eviction) is demonstrated; ARM3 coverage and SMP remain unverified. Five isolated NX mapping cases behaved as expected; Phase 3L adds a limited enforced policy surface; wider mitigation coverage remains absent.
 - **Phase 3H (verified):** native package identity grammar and classic desktop query behavior with eight exports. Valid uninstalled packages are distinct from malformed identities. No AppX/MSIX deployment support, packaged process graph, or security identity is claimed. The driver-facing MmPrefetchPages remains unimplemented; Phase 3K uses the real legacy datafile section cache, not virtual-address reads.
 - **Phase 3I (verified):** native extended Winsock resolver lifecycle, bounded async work, event/callback, timeouts, cancel and result exports. Numeric IPv4/IPv6 and local resolution verified offline; legacy IPv4 provider path not validated on real DNS, no guarantee of stopping blocked provider work, no IOCP, advanced flags or IPv6 hostname DNS. See the phase report for caller lifetime and security boundaries.
@@ -89,7 +90,8 @@ Tests must validate actual observable behavior, error paths, independent instanc
 - **Phase 3O (verified subset):** active-state interrupt/QPC correlation with bounded interpolation; real kernel-object identity via referenced caller-mode handles with no added access, and exact realtime/handle API-set aliases. No sleep/hibernate accounting, full SMP or alternate HAL, transactional handle reuse or legacy console handle identity. 71 new checks, unchanged old named ordinals and syscall prefix; initial build-layout failure recorded.
 - **Phase 3P (verified subset):** read actual current-user legacy policy and deterministic private GUID identity; genuine AC/DC display, disk and sleep idle timeouts, buffer negotiation and mapped-page span preflight (no concurrent-unmap guarantee). Existing fake-success modern value writes and active setter now fail explicitly. 96 new tests including two initial inaccessible-pointer failures and correction; no canonical Windows scheme GUIDs, physical power enforcement or full policy API.
 - **Phase 3Q (verified subset):** genuine native system/monitor/window logical DPI, scale quantization, one-way process declaration locked by real HWND allocation, caller-mode process handle checks, and exact scaling alias. 86 tests including single-winner 8-thread registration and independent process lifecycle. Only system-native coordinates; no per-monitor/unaware virtualization, raw DPI or manifests. One 96-DPI monitor tested; no SMP or hotplug.
-- **Phase 3R (proposed):** investigate last three power-base references; platform role needs genuine firmware backing and CallNtPowerInformation needs access/privilege review. Continue delay-import and module dependency investigation. Never fake power or security policy.
+- **Phase 3R (verified subset).** Native ACPI profile and battery fallback, V1 tablet conversion, three read-only power information levels and exact power-base mapping. A restricted token retained its privilege attributes. The guest had no battery and a revision 1 FADT. Synthetic tests cover nonzero firmware roles and battery-present decisions. See [limitations and rollback](phase3r.md#scope-and-rollback).
+- **Phase 3S (proposed).** Trace USER32 suspend and resume notifications to real event sources and review the other delayed imports. Registration must have observable delivery and cleanup before claiming support.
 - **Hardware:** UEFI reached the desktop in a separate Q35/OVMF test; xHCI and NVMe initialization failed, SMP still exposed a single processor. Hardware driver and multicore gates remain separate. Do not perform a physical installation or change host hardware without explicit permission.
 - **Scope:** native x64 application compatibility comes first. WOW64, graphics acceleration, modern network support, multi-core stability and physical target enablement are substantial future work.
 - **Security/licensing:** use public API documentation, independent implementations and appropriately licensed upstream code. No proprietary Windows binaries, leaked code, private diagnostics, secrets, or sensitive identifiers. All new source and patches must retain appropriate licenses.

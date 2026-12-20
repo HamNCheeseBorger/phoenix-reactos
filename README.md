@@ -2,11 +2,11 @@
 
 An experimental, independently maintained Windows-compatible operating-system development lab based on upstream [ReactOS](https://github.com/reactos/reactos). The goal is a minimal native x64 OS with a classic desktop and readable, community-maintainable source, not a modified proprietary Windows installation.
 
-**Latest verified checkpoint: Phase 3Q — December 19, 2026.**
+**Latest verified checkpoint: Phase 3R — December 19, 2026.**
 
 - Native AMD64 candidate booted in an isolated QEMU/KVM VM.
-- 905/905 targeted Phase 3 behavior checks passed (86 new and 819 reruns), plus five separate NX diagnostic matches.
-- Static direct unresolved Brave normal DLL/function pairs: 33 initially, 0 at 3Q (29 missing OS import references overall, 3 unresolved API-set and 30 missing-module references remain; 27 API-set references map to actual host exports). This is export inventory progress, not application readiness.
+- All 985 guest checks passed, including 80 new checks and 905 reruns. The separate host parser suite passed 36 checks and the NX diagnostic matched all five cases.
+- The [Brave audit](docs/brave-x64.md) found zero missing direct normal DLL/function pairs in existing OS libraries, down from 33 initially. All 30 API-set references now resolve. The audit still found 29 missing OS export references and 30 missing-module references. Browser startup remains unverified.
 - UEFI desktop reached in a separate virtual hardware experiment; NVMe, xHCI and SMP remain blockers. No physical deployment or browser launch verified.
 
 ## Start here
@@ -40,10 +40,11 @@ An experimental, independently maintained Windows-compatible operating-system de
 | [3O](docs/phase3o.md) | Precise active-state interrupt clocks, native kernel-object identity and two API-set aliases | 71 |
 | [3P](docs/phase3p.md) | Real registry-backed AC/DC power-scheme reads and exact power-setting alias | 96 |
 | [3Q](docs/phase3q.md) | Native system DPI, real monitor scale, process registration, and exact scaling alias | 86 |
+| [3R](docs/phase3r.md) | Read-only power queries, firmware and battery role selection, and the power-base API set | 80 |
 
 ## Architecture and build
 
-This GitHub repository contains the harness, ordered patches, source-level tests and documentation, not a full ReactOS fork. Source is intentionally kept as a separate checkout. The upstream revision is `f931465ce595b06cf24fc3134450cabfffc6bfc9`. Replay of patches 0001–0018 was verified against the exact Phase 3Q source tree using `tools/verify-patch-replay.sh`. See the handoff for reconstruction from this pin.
+This GitHub repository contains the harness, ordered patches, source-level tests and documentation, not a full ReactOS fork. Source is intentionally kept as a separate checkout. The upstream revision is `f931465ce595b06cf24fc3134450cabfffc6bfc9`. Replay of patches 0001–0019 was verified against the exact Phase 3R source tree using `tools/verify-patch-replay.sh`. See the handoff for reconstruction from this pin.
 
 The initial Linux Mint AMD64 build used a project-local Ubuntu 24.04 toolchain, CMake/Ninja, MinGW-w64 GCC 13 and QEMU/KVM. The experimental `DLL_EXPORT_VERSION=0x600` setting resolves a link-time dependency in the distribution's MinGW runtime; it does not make the kernel equivalent to Windows Vista or later.
 

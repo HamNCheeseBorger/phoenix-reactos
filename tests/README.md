@@ -22,7 +22,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 
 ## Phase 3 native AMD64 behavior tests
 
-| Source | Guest report | Expected checks at the 3Q checkpoint |
+| Source | Guest report | Expected checks at the 3R checkpoint |
 |---|---|---:|
 | [phase3a-regression.c](phase3a-regression.c) | PHX3A.TXT | 24 |
 | [phase3b-regression.c](phase3b-regression.c) | PHX3B.TXT | 26 |
@@ -41,6 +41,7 @@ Baseline report: [phase2-amd64-baseline.txt](results/phase2-amd64-baseline.txt).
 | [phase3o-regression.c](phase3o-regression.c) | PHX3O.TXT | 71 |
 | [phase3p-regression.c](phase3p-regression.c) | PHX3P.TXT | 96 |
 | [phase3q-regression.c](phase3q-regression.c) | PHX3Q.TXT | 86 |
+| [phase3r-regression.c](phase3r-regression.c) | PHX3R.TXT | 80 |
 
 The later suites are separate native PE32+ programs. Compile older suites using the project-local `x86_64-w64-mingw32-gcc -O2 -Wall -static` convention and put them on a freshly created FAT12 test floppy. For example, from the harness root:
 
@@ -182,3 +183,15 @@ cmd /k a:\phx3q.exe a:\phx3q.txt
 ~~~
 
 Wait for the prompt, stop guest and extract PHX3Q.TXT. [86 new](results/phase3q-regression.txt), [819 earlier](results/phase3q-earlier-regression.txt), [NX](results/phase3q-nx-rerun.txt), [build](results/phase3q-build-evidence.txt), [exports](results/phase3q-export-evidence.txt), [loader](results/phase3q-loader-evidence.txt), [phase report](../docs/phase3q.md). The synthetic fixture measures GDI and API values, validates rejected buffers and modes, races process registration, and spawns independent child cases. Native 96-DPI single monitor verified, not per-monitor virtualization.
+
+## Phase 3R power queries and platform roles
+
+Follow the [build steps](../docs/phase3r.md#reproducing-the-checkpoint) before booting the image. The [fixture script](fixtures/phase3r/build.sh) runs 36 host checks on the production ACPI parser and role helper. It then creates a new FAT12 image with the AMD64 executable, static importer, forwarding DLL and a same-named shadow DLL. Use a fresh copy as drive A in an isolated LiveCD guest with no network or hard disk. The guest tests assume a battery-free i440fx BIOS VM, an ACPI FADT exposed in the hardware hive, and the default test account.
+
+~~~text
+cmd /k a:\phx3r.exe a:\phx3r.txt
+~~~
+
+After the command prompt returns, stop the guest and read `PHX3R.TXT` with mtools. The fixture changes privileges only in its own process, exercises restricted impersonation, and releases its counted power requests. Check for 80 passes, zero failures and a final `COMPLETE` marker. Rerun 3A through 3Q on the same ISO with their own clean media and run the NX diagnostic separately.
+
+[Guest results](results/phase3r-regression.txt) · [Host parser and role tests](results/phase3r-parser.txt) · [Earlier suites](results/phase3r-earlier-regression.txt) · [NX diagnostics](results/phase3r-nx-rerun.txt) · [Phase report](../docs/phase3r.md)

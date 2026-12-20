@@ -1,0 +1,22 @@
+Applied 0001-processor-thread-architecture-apis.patch
+Applied 0002-psapi-stack-srw-locale.patch
+Applied 0003-firmware-processor-topology.patch
+Applied 0004-registry-openex-working-set.patch
+Applied 0005-amd64-precise-clock.patch
+Applied 0006-amd64-discard-virtual-memory.patch
+Applied 0007-amd64-dll-search-policy.patch
+Applied 0008-amd64-page-priority.patch
+Applied 0009-amd64-package-identity.patch
+Applied 0010-amd64-resolver-lifecycle.patch
+Applied 0011-amd64-power-request.patch
+Applied 0012-amd64-section-prefetch.patch
+Applied 0013-amd64-process-mitigation.patch
+Applied 0014-amd64-wer-runtime-exception.patch
+Applied 0015-amd64-apiset-wait.patch
+Applied 0016-amd64-realtime-handles.patch
+Applied 0017-amd64-power-scheme-read.patch
+Applied 0018-amd64-system-dpi.patch
+Applied 0019-amd64-power-base.patch
+Replayed source tree: 22f36c47b7964ed4f524f6d942f85e92a2008b18
+Expected source tree: 22f36c47b7964ed4f524f6d942f85e92a2008b18
+MATCH: ordered patch sequence reconstructs exact source tree

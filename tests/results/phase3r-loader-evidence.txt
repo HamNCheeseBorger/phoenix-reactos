@@ -1,0 +1,7 @@
+Selected loader output from the corrected AMD64 guest
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected API-MS-WIN-POWER-BASE-L1-1-0.DLL to X:\reactos\System32\powrprof.dll
+(/dll/win32/kernel32/client/loader.c:464) LoadLibraryExW(api-ms-win-power-base-l1-1-9.dll) failing with status c0000135
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-power-base-l1-1-0.dll to X:\reactos\System32\powrprof.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-power-base-l1-1-0.dll to X:\reactos\System32\powrprof.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-power-base-l1-1-0.dll to X:\reactos\System32\powrprof.dll
+(/dll/ntdll/rtl/libsupp.c:1145) ApiSetResolveToHost redirected api-ms-win-power-base-l1-1-0 to X:\reactos\System32\powrprof.dll

@@ -96,3 +96,18 @@ The identical three pinned x64 images were audited using the actual source map. 
 | Missing named exports in mapped hosts | 0 | 0 |
 
 Remaining API-set references: three power-base. The 90% reduction is static reference inventory progress, not browser readiness. Synthetic offline tests verify the stated native system-DPI subset. No Brave image executed. See [3Q audit](../tests/results/phase3q-brave-import-audit.txt) and [phase report](phase3q.md).
+
+## Phase 3R checkpoint (2026-12-19)
+
+The same three AMD64 files matched the pinned ZIP byte for byte. One delay import in `brave.exe` and two in `chrome.dll` use the power-base contract. The exact `api-ms-win-power-base-l1-1-0.dll` mapping resolves them through `powrprof.dll`. The [offline fixtures](phase3r.md) exercise the supported power queries and platform roles.
+
+| Import inventory | Phase 3Q | Phase 3R |
+|---|---:|---:|
+| Direct missing normal pairs in existing OS DLLs | 0 | 0 |
+| Missing OS export references, including delay imports | 29 | 29 |
+| Missing-module references | 30 | 30 |
+| Unresolved API-set references | 3 | 0 |
+| Mapped API-set references | 27 | 30 |
+| Missing named exports in mapped hosts | 0 | 0 |
+
+The [static report](../tests/results/phase3r-brave-import-audit.txt) counts references across the three images. It does not establish general API-set coverage, dynamic dependencies, browser startup or sandbox behavior. No browser binary was executed.
