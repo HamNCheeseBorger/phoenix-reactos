@@ -1,0 +1,460 @@
+From 9cfd4e7c5e061b4d7f325087e3b9a1fa311b6d21 Mon Sep 17 00:00:00 2001
+From: Phoenix ReactOS Development <phoenix-reactos@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 19:59:14 -0600
+Subject: [PATCH] Route AMD64 suspend notifications to owned windows and query
+ native snap state
+
+Accept window subscriptions only with an active kernel provider. Serialize teardown and queue one scalar power event per window. Refuse callback registrations until dispatch is available. Read win32k arrangement state and preserve existing named ordinals.
+---
+ dll/win32/powrprof/powrprof.c         |   9 +-
+ win32ss/include/phoenix_sleep.h       |  23 +++
+ win32ss/user/ntuser/power.c           | 215 ++++++++++++++++++++++++++
+ win32ss/user/ntuser/power.h           |   6 +
+ win32ss/user/ntuser/simplecall.c      |  14 ++
+ win32ss/user/ntuser/window.c          |   3 +
+ win32ss/user/user32/user32.spec       |   7 +-
+ win32ss/user/user32_vista/wine/misc.c |  37 +++--
+ 8 files changed, 297 insertions(+), 17 deletions(-)
+ create mode 100644 win32ss/include/phoenix_sleep.h
+
+diff --git a/dll/win32/powrprof/powrprof.c b/dll/win32/powrprof/powrprof.c
+index 7746a864..a1dfabeb 100644
+--- a/dll/win32/powrprof/powrprof.c
++++ b/dll/win32/powrprof/powrprof.c
+@@ -823,17 +823,16 @@ DWORD WINAPI PowerEnumerate(HKEY key, const GUID *scheme, const GUID *subgroup,
+    return ERROR_CALL_NOT_IMPLEMENTED;
+ }
+ 
++/* This interface takes callback descriptors, not window handles. There
++ * is no callback dispatcher yet. Leave caller-owned output untouched. */
+ DWORD WINAPI PowerRegisterSuspendResumeNotification(DWORD flags, HANDLE recipient, PHPOWERNOTIFY handle)
+ {
+-    FIXME("(0x%08lx,%p,%p) stub!\n", flags, recipient, handle);
+-    *handle = (HPOWERNOTIFY)0xdeadbeef;
+-    return ERROR_SUCCESS;
++    return ERROR_NOT_SUPPORTED;
+ }
+ 
+ DWORD WINAPI PowerUnregisterSuspendResumeNotification(HPOWERNOTIFY handle)
+ {
+-    FIXME("(%p) stub!\n", handle);
+-    return ERROR_SUCCESS;
++    return ERROR_NOT_SUPPORTED;
+ }
+ 
+ DWORD WINAPI PowerSettingRegisterNotification(const GUID *setting, DWORD flags, HANDLE recipient, PHPOWERNOTIFY handle)
+diff --git a/win32ss/include/phoenix_sleep.h b/win32ss/include/phoenix_sleep.h
+new file mode 100644
+index 00000000..b4ba14a7
+--- /dev/null
++++ b/win32ss/include/phoenix_sleep.h
+@@ -0,0 +1,23 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later
++ * Private AMD64 USER calls and the kernel-only platform provider contract. */
++#pragma once
++#define PHX_REGISTER_SLEEP    0xfffe0013
++#define PHX_UNREGISTER_SLEEP  0xfffe0014
++#define PHX_WINDOW_ARRANGED   0xfffe0015
++
++/* The ordinary NT state-lock notification also fires for shutdown. Only
++ * a provider which knows the cause and actual outcome may publish here.
++ * ExNotifyCallback(Object, stable_provider_id, &packet) at PASSIVE_LEVEL,
++ * serialized outside USER. Detach before unloading. */
++#define PHX_SLEEP_OBJECT L"\\Callback\\PhoenixSuspendResume"
++#define PHX_SLEEP_ATTACH 1
++#define PHX_SLEEP_PREPARE 2
++#define PHX_SLEEP_RESUME 3
++#define PHX_SLEEP_ABORT 4
++#define PHX_SLEEP_DETACH 5
++typedef struct _PHX_SLEEP_PACKET
++{
++    unsigned int Size;
++    unsigned int Command;
++    long Status;
++} PHX_SLEEP_PACKET;
+diff --git a/win32ss/user/ntuser/power.c b/win32ss/user/ntuser/power.c
+index 5b3319fb..e5dace9e 100644
+--- a/win32ss/user/ntuser/power.c
++++ b/win32ss/user/ntuser/power.c
+@@ -17,6 +17,215 @@ PFAST_MUTEX gpPowerCalloutMutexLock;
+ PKEVENT gpPowerRequestCalloutEvent;
+ PKTHREAD gpPowerCalloutMutexOwnerThread;
+ 
++#ifdef _M_AMD64
++#include <phoenix_sleep.h>
++
++/* All membership and transition state is serialized by the exclusive
++ * USER lock. No kernel pointers leave the subsystem. A destroyed window
++ * loses every registration before its handle is released. */
++typedef struct
++{
++    HWND Window;
++    PPROCESSINFO Owner;
++    ULONG_PTR Cookie;
++} PHX_SLEEP_REGISTRATION;
++
++static PHX_SLEEP_REGISTRATION SleepSlots[256];
++static ULONG_PTR SleepSequence;
++static PVOID SleepSource;
++static PVOID SleepSubscription;
++static PCALLBACK_OBJECT SleepObject;
++static BOOLEAN SleepPending;
++
++static VOID
++PhxPostPowerMessages(WPARAM Event)
++{
++    UINT i, j;
++    for (i = 0; i < RTL_NUMBER_OF(SleepSlots); ++i)
++    {
++        HWND hWnd = SleepSlots[i].Window;
++        PWND Wnd;
++        if (!hWnd)
++            continue;
++        /* One notification per HWND even with multiple live subscriptions. */
++        for (j = 0; j < i && SleepSlots[j].Window != hWnd; ++j)
++            ;
++        if (j < i)
++            continue;
++        Wnd = ValidateHwndNoErr(hWnd);
++        if (!Wnd || Wnd->head.pti->ppi != SleepSlots[i].Owner ||
++            (Wnd->state2 & WNDS2_INDESTROY) ||
++            (Wnd->head.pti->TIF_flags & TIF_INCLEANUP))
++            continue;
++        /* Queue only scalar data. Never invoke a WndProc in the provider. */
++        UserPostMessage(hWnd, WM_POWERBROADCAST, Event, 0);
++    }
++}
++
++static VOID NTAPI
++PhxSleepCallback(PVOID Context, PVOID Provider, PVOID Argument)
++{
++    PHX_SLEEP_PACKET *Packet = Argument;
++    UNREFERENCED_PARAMETER(Context);
++    if (KeGetCurrentIrql() != PASSIVE_LEVEL || !Provider ||
++        !Packet || Packet->Size != sizeof(*Packet))
++        return;
++
++    UserEnterExclusive();
++    Packet->Status = STATUS_SUCCESS;
++    if (Packet->Command == PHX_SLEEP_ATTACH)
++    {
++        if (SleepSource)
++            Packet->Status = STATUS_DEVICE_BUSY;
++        else
++            SleepSource = Provider;
++    }
++    else if (Provider != SleepSource)
++        Packet->Status = STATUS_ACCESS_DENIED;
++    else
++    {
++        switch (Packet->Command)
++        {
++            case PHX_SLEEP_PREPARE:
++                if (SleepPending)
++                {
++                    Packet->Status = STATUS_DEVICE_BUSY;
++                    break;
++                }
++                SleepPending = TRUE;
++                PhxPostPowerMessages(PBT_APMSUSPEND);
++                break;
++            case PHX_SLEEP_RESUME:
++            case PHX_SLEEP_ABORT:
++                if (!SleepPending)
++                {
++                    Packet->Status = STATUS_INVALID_DEVICE_STATE;
++                    break;
++                }
++                SleepPending = FALSE;
++                if (Packet->Command == PHX_SLEEP_RESUME)
++                    PhxPostPowerMessages(PBT_APMRESUMEAUTOMATIC);
++                break;
++            case PHX_SLEEP_DETACH:
++                SleepSource = NULL;
++                SleepPending = FALSE;
++                RtlZeroMemory(SleepSlots, sizeof(SleepSlots));
++                break;
++            default:
++                Packet->Status = STATUS_INVALID_PARAMETER;
++        }
++    }
++    UserLeave();
++}
++
++static VOID
++PhxInitializeSleep(VOID)
++{
++    UNICODE_STRING Name = RTL_CONSTANT_STRING(PHX_SLEEP_OBJECT);
++    OBJECT_ATTRIBUTES Attributes;
++    NTSTATUS Status;
++
++    InitializeObjectAttributes(&Attributes, &Name,
++                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE | OBJ_PERMANENT,
++                               NULL, NULL);
++    Status = ExCreateCallback(&SleepObject, &Attributes, TRUE, FALSE);
++    if (NT_SUCCESS(Status))
++        SleepSubscription = ExRegisterCallback(SleepObject, PhxSleepCallback, NULL);
++    if (!SleepSubscription)
++        ERR("Suspend notification provider interface unavailable (0x%lx)\n", Status);
++}
++
++static VOID
++PhxCleanupSleep(VOID)
++{
++    if (SleepSubscription)
++        ExUnregisterCallback(SleepSubscription);
++    SleepSubscription = NULL;
++    if (SleepObject)
++    {
++        ObMakeTemporaryObject(SleepObject);
++        ObDereferenceObject(SleepObject);
++        SleepObject = NULL;
++    }
++}
++
++ULONG_PTR FASTCALL
++IntRegisterSleepWindow(HWND hWnd)
++{
++    PPROCESSINFO Owner = PsGetCurrentProcessWin32Process();
++    PWND Wnd = ValidateHwndNoErr(hWnd);
++    PHX_SLEEP_REGISTRATION *Free = NULL;
++    UINT i, count = 0;
++    ASSERT(UserIsEnteredExclusive());
++    if (!Wnd || UserHMGetHandle(Wnd) != hWnd || (Wnd->state2 & WNDS2_INDESTROY) ||
++        (Wnd->head.pti->TIF_flags & TIF_INCLEANUP))
++    {
++        EngSetLastError(ERROR_INVALID_WINDOW_HANDLE);
++        return 0;
++    }
++    if (!Owner || Owner != Wnd->head.pti->ppi)
++    {
++        EngSetLastError(ERROR_ACCESS_DENIED);
++        return 0;
++    }
++    if (!SleepSubscription || !SleepSource)
++    {
++        EngSetLastError(ERROR_NOT_SUPPORTED);
++        return 0;
++    }
++    if (SleepPending)
++    {
++        EngSetLastError(ERROR_BUSY);
++        return 0;
++    }
++    for (i = 0; i < RTL_NUMBER_OF(SleepSlots); ++i)
++    {
++        if (!SleepSlots[i].Window)
++            Free = &SleepSlots[i];
++        else if (SleepSlots[i].Owner == Owner)
++            ++count;
++    }
++    /* Reserve 48 monotonically increasing bits. Never recycle a stale token. */
++    if (!Free || count >= 64 || SleepSequence >= 0x0000ffffffffffffULL)
++    {
++        EngSetLastError(ERROR_NO_SYSTEM_RESOURCES);
++        return 0;
++    }
++    Free->Owner = Owner;
++    Free->Window = hWnd;
++    Free->Cookie = 0x5352000000000000ULL | ++SleepSequence;
++    return Free->Cookie;
++}
++
++BOOL FASTCALL
++IntUnregisterSleepWindow(ULONG_PTR Cookie)
++{
++    PPROCESSINFO Owner = PsGetCurrentProcessWin32Process();
++    UINT i;
++    ASSERT(UserIsEnteredExclusive());
++    for (i = 0; i < RTL_NUMBER_OF(SleepSlots); ++i)
++    {
++        if (Cookie && SleepSlots[i].Cookie == Cookie && SleepSlots[i].Owner == Owner)
++        {
++            RtlZeroMemory(&SleepSlots[i], sizeof(SleepSlots[i]));
++            return TRUE;
++        }
++    }
++    EngSetLastError(ERROR_INVALID_HANDLE);
++    return FALSE;
++}
++
++VOID FASTCALL
++IntRemoveSleepWindow(HWND hWnd)
++{
++    UINT i;
++    ASSERT(UserIsEnteredExclusive());
++    for (i = 0; i < RTL_NUMBER_OF(SleepSlots); ++i)
++        if (SleepSlots[i].Window == hWnd)
++            RtlZeroMemory(&SleepSlots[i], sizeof(SleepSlots[i]));
++}
++#endif
++
+ /* PRIVATE FUNCTIONS *********************************************************/
+ 
+ /**
+@@ -302,6 +511,9 @@ IntInitWin32PowerManagement(
+         return Status;
+     }
+ 
++#ifdef _M_AMD64
++    PhxInitializeSleep();
++#endif
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -316,6 +528,9 @@ IntWin32PowerManagementCleanup(VOID)
+ {
+     PWIN32POWERCALLOUT pWin32PwrCallout;
+ 
++#ifdef _M_AMD64
++    PhxCleanupSleep();
++#endif
+     /* Dereference the power request event */
+     ObDereferenceObject(gpPowerRequestCalloutEvent);
+     gpPowerRequestCalloutEvent = NULL;
+diff --git a/win32ss/user/ntuser/power.h b/win32ss/user/ntuser/power.h
+index cf4e651b..37955cf0 100644
+--- a/win32ss/user/ntuser/power.h
++++ b/win32ss/user/ntuser/power.h
+@@ -103,3 +103,9 @@ IntIsThreadWin32Thread(
+ }
+ 
+ /* EOF */
++
++#ifdef _M_AMD64
++ULONG_PTR FASTCALL IntRegisterSleepWindow(HWND hWnd);
++BOOL FASTCALL IntUnregisterSleepWindow(ULONG_PTR Cookie);
++VOID FASTCALL IntRemoveSleepWindow(HWND hWnd);
++#endif
+diff --git a/win32ss/user/ntuser/simplecall.c b/win32ss/user/ntuser/simplecall.c
+index 8039e462..d2b603d8 100644
+--- a/win32ss/user/ntuser/simplecall.c
++++ b/win32ss/user/ntuser/simplecall.c
+@@ -9,6 +9,7 @@
+ 
+ #include <win32k.h>
+ #include <phoenix_dpi.h>
++#include <phoenix_sleep.h>
+ 
+ DBG_DEFAULT_CHANNEL(UserMisc);
+ 
+@@ -295,6 +296,19 @@ NtUserCallOneParam(
+         }
+ 
+ #ifdef _M_AMD64
++        case PHX_REGISTER_SLEEP:
++            Result = IntRegisterSleepWindow((HWND)Param);
++            break;
++        case PHX_UNREGISTER_SLEEP:
++            Result = IntUnregisterSleepWindow(Param);
++            break;
++        case PHX_WINDOW_ARRANGED:
++        {
++            PWND Wnd = UserGetWindowObject((HWND)Param);
++            Result = Wnd && !(Wnd->style & (WS_MINIMIZE | WS_MAXIMIZE)) &&
++                     !(Wnd->state2 & WNDS2_INDESTROY) && IntIsWindowSnapped(Wnd);
++            break;
++        }
+         case PHX_DPI_DECLARE:
+         {
+             PPROCESSINFO Process = PsGetCurrentProcessWin32Process();
+diff --git a/win32ss/user/ntuser/window.c b/win32ss/user/ntuser/window.c
+index 2dcbb02c..8dfba5e3 100644
+--- a/win32ss/user/ntuser/window.c
++++ b/win32ss/user/ntuser/window.c
+@@ -593,6 +593,9 @@ LRESULT co_UserFreeWindow(PWND Window,
+       return 0;
+    }
+    Window->state2 |= WNDS2_INDESTROY;
++#ifdef _M_AMD64
++   IntRemoveSleepWindow(UserHMGetHandle(Window));
++#endif
+    Window->style &= ~WS_VISIBLE;
+    Window->head.pti->cVisWindows--;
+ 
+diff --git a/win32ss/user/user32/user32.spec b/win32ss/user/user32/user32.spec
+index 723c6a76..0b41054a 100644
+--- a/win32ss/user/user32/user32.spec
++++ b/win32ss/user/user32/user32.spec
+@@ -609,7 +609,7 @@
+ @ stdcall RegisterMessagePumpHook(ptr)
+ @ stdcall -version=0x602+ RegisterPointerDeviceNotifications(long long)
+ @ stdcall -version=0x600+ RegisterPowerSettingNotification(long ptr long)
+-@ stdcall -version=0x602+ RegisterSuspendResumeNotification(ptr long)
++@ stdcall -arch=i386,arm,arm64 -version=0x602+ RegisterSuspendResumeNotification(ptr long)
+ @ stdcall -import RegisterRawInputDevices(ptr long long) NtUserRegisterRawInputDevices
+ @ stdcall RegisterServicesProcess(long)
+ @ stdcall RegisterShellHookWindow(long)
+@@ -787,7 +787,7 @@
+ @ stdcall UnregisterMessagePumpHook()
+ @ stdcall -version=0x601+ UnregisterTouchWindow(ptr)
+ @ stdcall -version=0x600+ UnregisterPowerSettingNotification(ptr)
+-@ stdcall -version=0x602+ UnregisterSuspendResumeNotification(ptr)
++@ stdcall -arch=i386,arm,arm64 -version=0x602+ UnregisterSuspendResumeNotification(ptr)
+ @ stdcall UnregisterUserApiHook() NtUserUnregisterUserApiHook
+ @ stdcall UpdateLayeredWindow(long long ptr ptr long ptr long ptr long)
+ @ stdcall UpdateLayeredWindowIndirect(long ptr)
+@@ -832,3 +832,6 @@
+ @ stdcall -arch=x86_64 -version=0x600+ SetProcessDpiAwarenessContext(ptr)
+ @ stdcall -arch=x86_64 -version=0x600+ SetProcessDpiAwarenessInternal(long)
+ @ stdcall -arch=x86_64 -version=0x600+ PhoenixGetMonitorLogicalDpiInternal(ptr)
++@ stdcall -arch=x86_64 -version=0x600+ RegisterSuspendResumeNotification(ptr long)
++@ stdcall -arch=x86_64 -version=0x600+ UnregisterSuspendResumeNotification(ptr)
++@ stdcall -arch=x86_64 -version=0x600+ IsWindowArranged(ptr)
+diff --git a/win32ss/user/user32_vista/wine/misc.c b/win32ss/user/user32_vista/wine/misc.c
+index 05006821..6707d862 100644
+--- a/win32ss/user/user32_vista/wine/misc.c
++++ b/win32ss/user/user32_vista/wine/misc.c
+@@ -517,22 +517,39 @@ BOOL WINAPI UnregisterPowerSettingNotification(HPOWERNOTIFY handle)
+     return TRUE;
+ }
+ 
+-/**********************************************************************
+- * RegisterSuspendResumeNotification (USER32.@)
+- */
++#ifdef _M_AMD64
++#include <phoenix_sleep.h>
++DWORD_PTR APIENTRY NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
++
++BOOL WINAPI IsWindowArranged(HWND Window)
++{
++    return (BOOL)NtUserCallOneParam((DWORD_PTR)Window, PHX_WINDOW_ARRANGED);
++}
++#endif
++
+ HPOWERNOTIFY WINAPI RegisterSuspendResumeNotification(HANDLE recipient, DWORD flags)
+ {
+-    FIXME("%p, %#lx: stub.\n", recipient, flags);
+-    return (HPOWERNOTIFY)0xdeadbeef;
++#ifdef _M_AMD64
++    if (flags == DEVICE_NOTIFY_WINDOW_HANDLE)
++        return (HPOWERNOTIFY)NtUserCallOneParam((DWORD_PTR)recipient, PHX_REGISTER_SLEEP);
++    /* Callback recipients have a different lifetime and ABI. Never
++     * interpret a callback descriptor as a window or follow its pointer. */
++    SetLastError(flags == 2 /* DEVICE_NOTIFY_CALLBACK */ ? ERROR_NOT_SUPPORTED :
++                                                            ERROR_INVALID_PARAMETER);
++#else
++    SetLastError(ERROR_NOT_SUPPORTED);
++#endif
++    return NULL;
+ }
+ 
+-/**********************************************************************
+- * UnregisterSuspendResumeNotification (USER32.@)
+- */
+ BOOL WINAPI UnregisterSuspendResumeNotification(HPOWERNOTIFY handle)
+ {
+-    FIXME("%p: stub.\n", handle);
+-    return TRUE;
++#ifdef _M_AMD64
++    return (BOOL)NtUserCallOneParam((DWORD_PTR)handle, PHX_UNREGISTER_SLEEP);
++#else
++    SetLastError(ERROR_NOT_SUPPORTED);
++    return FALSE;
++#endif
+ }
+ 
+ /**********************************************************************
+-- 
+2.43.0
+

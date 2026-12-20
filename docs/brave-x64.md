@@ -111,3 +111,30 @@ The same three AMD64 files matched the pinned ZIP byte for byte. One delay impor
 | Missing named exports in mapped hosts | 0 | 0 |
 
 The [static report](../tests/results/phase3r-brave-import-audit.txt) counts references across the three images. It does not establish general API-set coverage, dynamic dependencies, browser startup or sandbox behavior. No browser binary was executed.
+
+## Phase 3S checkpoint (2026-12-19)
+
+The files in the original AMD64 ZIP matched the three audit inputs byte for byte. The [static report](../tests/results/phase3s-brave-import-audit.txt) now resolves three additional delayed imports from `chrome.dll` in USER32. They are `IsWindowArranged`, `RegisterSuspendResumeNotification` and `UnregisterSuspendResumeNotification`. The [phase report](phase3s.md) describes native snap state and the optional QEMU power provider. No Brave component was run.
+
+| References across the three images | 3R | 3S |
+|---|---:|---:|
+| Missing direct normal pairs in existing OS DLLs | 0 | 0 |
+| Missing USER32 exports among 231 delayed imports in chrome.dll | 11 | 8 |
+| Missing OS export references overall | 29 | 26 |
+| Missing-module references | 30 | 30 |
+| Mapped API-set references | 30 | 30 |
+| Unresolved API-set references | 0 | 0 |
+
+### Remaining USER32 work
+
+Review of `win32ss/user/user32/user32.spec` and the optional implementation in `win32ss/user/user32_vista/wine` at the 3S source tree found the following gaps. These eight functions remain outside the AMD64 0x600 export table.
+
+| Functions | Current implementation | Prerequisite for a useful test |
+|---|---|---|
+| `GetPointerDevices`, `GetPointerDevice` | `misc.c` always reports an empty count or fails with a supplied buffer. The single-device entry is a spec stub. | Enumerate eligible devices from actual input state and verify count, buffer capacity, stable identity and removal. |
+| `RegisterPointerDeviceNotifications` | `misc.c` returns success without registration. | Deliver a real device change to an owned window and verify cleanup. |
+| `GetPointerType`, `GetPointerPenInfo` | `misc.c` labels nonzero IDs as mouse. Pen information is a spec stub. | Track live pointer IDs, type and pen samples. Reject expired or wrong-type IDs. |
+| `CloseTouchInputHandle` | `input.c` returns an unimplemented error. | Establish ownership and lifetime of real touch packets, including double close. |
+| `GetWindowDisplayAffinity`, `SetWindowDisplayAffinity` | `win.c` reports `WDA_NONE` for non-null arguments or rejects changes. | Check ownership and window type, then prove capture behavior before accepting a protection request. |
+
+A name match says nothing about runtime coverage. A standard guest without an active provider rejects suspend registration. Dynamic dependencies, browser startup, isolation and graphics remain unverified.

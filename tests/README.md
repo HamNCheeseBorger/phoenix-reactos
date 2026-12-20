@@ -195,3 +195,16 @@ cmd /k a:\phx3r.exe a:\phx3r.txt
 After the command prompt returns, stop the guest and read `PHX3R.TXT` with mtools. The fixture changes privileges only in its own process, exercises restricted impersonation, and releases its counted power requests. Check for 80 passes, zero failures and a final `COMPLETE` marker. Rerun 3A through 3Q on the same ISO with their own clean media and run the NX diagnostic separately.
 
 [Guest results](results/phase3r-regression.txt) · [Host parser and role tests](results/phase3r-parser.txt) · [Earlier suites](results/phase3r-earlier-regression.txt) · [NX diagnostics](results/phase3r-nx-rerun.txt) · [Phase report](../docs/phase3r.md)
+
+## Phase 3S window notifications and snap state
+
+Use only the disposable offline AMD64 LiveCD. The [fixture build](fixtures/phase3s/build.sh) compiles a kernel adapter and the [window test](phase3s-regression.c) into a separate FAT12 image. Never load the adapter on a physical host or in another OS. The [phase report](../docs/phase3s.md#reproducing-the-checkpoint) lists the build commands.
+
+1. From the harness root, pass the relative path of the new image to `bash tools/qemu-power/launch.sh lab/api-live-XXXXXXXX/phoenix-api-live.iso`. Replace the directory with the one printed by the build. The launcher copies the pristine floppy and prints a private session directory. Keep QEMU open.
+2. Choose LiveCD mode and wait for the desktop. Run the printed `python3 tools/qemu-power/controller.py lab/new3s-XXXXXXXX` command in another host terminal using the actual directory. It waits up to four minutes for COM1 to report that the driver is listening. Only one client should use QMP at a time.
+3. In the guest Run dialog, enter `cmd /k a:\phx3s.exe a:\phx3s.txt`. Leave input alone during the Win+Left test. The guest creates and later deletes the demand-start service. The host uses a private emulated COM2 channel. Expect two QMP STOP and RESUME pairs, a driver unload marker and the guest prompt.
+4. After the prompt returns, close the VM and wait for QEMU to exit. Only then run `mtype -i lab/new3s-XXXXXXXX/regression.img ::PHX3S.TXT` with the real session directory. Require 54 passes, zero failures and `COMPLETE`. A failed controller or aborted transition invalidates the run even if a report exists.
+
+For the independent timing check, repeat with a fresh guest and append `--cycles 2` to the controller command. It waits five seconds before each preparation and two seconds before stopping the VM, regardless of the application. It checks the driver and QMP acknowledgments. Verify the guest report separately. Keep local sockets private and use a fresh directory per guest. Raw serial output stays local. A controller timeout requires inspecting the disposable VM before closing it.
+
+[Guest report](results/phase3s-regression.txt) · [Controller evidence](results/phase3s-transitions.txt) · [Earlier suites](results/phase3s-earlier-regression.txt) · [Host parser](results/phase3s-parser.txt) · [NX diagnostics](results/phase3s-nx-rerun.txt)

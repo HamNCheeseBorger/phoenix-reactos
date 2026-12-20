@@ -1,0 +1,56 @@
+PASS native AMD64
+PASS three USER32 entry points
+PASS POWRPROF entry points
+PASS callback path fails without touching output
+PASS callback removal unsupported
+PASS register test window class
+PASS own visible, message-only and control windows
+PASS reject null window
+PASS reject broadcast handle
+PASS callback descriptor never dereferenced
+PASS reject service flag
+PASS reject unknown flags
+PASS reject null cookie
+PASS reject old placeholder cookie
+PASS no provider fails explicitly
+PASS invalid arrangement query reports error
+PASS ordinary window is not snapped
+PASS manual half-screen placement is not snap state
+PASS native Win+Left snap sets arranged state
+PASS minimized window excluded
+PASS maximized window excluded
+PASS open guest service manager
+PASS create one demand-start guest adapter
+PASS start adapter
+PASS provider attached and issued a real cookie
+PASS child cannot subscribe foreign window or remove parent cookie
+PASS two simultaneous removers have exactly one winner
+PASS raced cookie stays invalid
+PASS per-process capacity
+PASS reject over quota
+PASS destroy multiply registered window
+PASS destroy invalidates every cookie
+PASS no registration on destroyed window
+PASS distinct subscriptions after quota recovery
+PASS unregister before delivery and reject double removal
+PASS no notifications on attachment
+PASS first suspend once for two subscriptions
+PASS message-only recipient suspended
+PASS registration while preparing rejected
+PASS remove one duplicate during suspend
+PASS remove message-only recipient before resume
+PASS first automatic resume for survivor
+PASS removed recipient received no resume
+PASS register again without stale alias
+PASS second suspend reaches both live windows
+PASS second preparation enforces lifecycle
+PASS second resume reaches both live windows
+PASS unsubscribed control received no broadcasts
+PASS correct message order, event type and zero payload
+PASS remove surviving registration
+PASS detach disables new registrations
+PASS detach invalidates live cookie
+FAIL stop and unload adapter
+PASS delete temporary service
+SUMMARY pass=53 fail=1
+COMPLETE

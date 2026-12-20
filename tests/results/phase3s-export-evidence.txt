@@ -1,0 +1,9 @@
+Compared the System32 files extracted from both ISOs with x86_64-w64-mingw32-objdump -p.
+3R SHA-256 059ec5748ba7bf0ada86757dbc3b68bb8a8dfef03505cefb2e9046171de4969a
+3S SHA-256 315638ab55c3df8e28e97b8f233639abfa3c55f972b56ee059e6bb3e294b0058
+powrprof.dll: 37 -> 37 named exports; every prior named ordinal preserved
+user32.dll: 762 -> 765 named exports; every prior named ordinal preserved
+  Added IsWindowArranged: ordinal 765
+  Added RegisterSuspendResumeNotification: ordinal 763
+  Added UnregisterSuspendResumeNotification: ordinal 764
+win32k.sys: 216 -> 216 named exports; every prior named ordinal preserved

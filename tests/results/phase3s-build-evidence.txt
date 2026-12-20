@@ -1,0 +1,25 @@
+Native AMD64 Debug, DLL_EXPORT_VERSION=0x600
+CMake 3.28.3 / Ninja 1.11.1 / MinGW-w64 GCC 13-posix / host GCC 13.3.0
+QEMU 8.2.2 with KVM, pc-i440fx-8.2, host CPU, 1 vCPU, 1024 MiB, std VGA, -nic none.
+Source 9cfd4e7c5e061b4d7f325087e3b9a1fa311b6d21
+Tree   01b06b217415d4a7148166167f19f6d786f297a5
+cmake --build build-amd64 --target win32k user32 powrprof --parallel 6
+bash tests/build-api-live.sh
+bash tests/fixtures/phase3s/build.sh
+
+Incremental build (selected link output)
+[167/176] Linking C static library win32ss/user/user32_vista/libuser32_optional_vista.a
+[170/176] Linking C shared module win32ss/user/user32/user32.dll
+[172/176] Linking C shared module dll/win32/powrprof/powrprof.dll
+[176/176] Linking CXX shared module win32ss/win32k.sys
+Unchanged targets reused. Existing unused-header and ISO filename warnings. No build errors.
+315638ab55c3df8e28e97b8f233639abfa3c55f972b56ee059e6bb3e294b0058  lab/api-live-YMD2gyzO/phoenix-api-live.iso
+
+Final ISO files extracted with xorriso and compared to their build grafts
+0148294b443cfc19fbeeb1937fd4b087ca4d144df2f8ea1f546d77d5484450f7  reactos/system32/user32.dll
+645464c714660c4b9b2d59258217540aa631310601828d03916b87d2676338fc  reactos/system32/win32k.sys
+c33ef329b921524f79db22fcc9da44ec1e9c4dae27131a1eb7b0ba56f4616837  reactos/system32/powrprof.dll
+
+Test media binaries verified against the clean floppy used in each corrected guest
+2b229f166b8a6653d7f0c28fa9c3c206a92c535f85664ad1e68d0d96c625d28d  PHX3S.EXE
+4f387b8b6205a930342f4bf64fc810ea1bd16bca322a7fafa8432e8717f70118  PHXVM.SYS
